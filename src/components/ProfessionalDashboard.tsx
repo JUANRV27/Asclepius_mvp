@@ -354,7 +354,7 @@ export default function ProfessionalDashboard() {
               </div>
               <div>
                 <p className="text-[10px] font-bold uppercase tracking-[0.18em] text-[#778580]">
-                  Recupera Pro
+                  Asclepius Pro
                 </p>
                 <h1 className="text-sm font-semibold">Panel clínico</h1>
               </div>

@@ -8,7 +8,7 @@ import {
 } from "@/lib/make-site-settings"
 import "./styles.css"
 
-const defaultTitle = "Recupera · Bariatric Care"
+const defaultTitle = "Asclepius · Bariatric Care"
 const title = makeSiteSettings.title ?? defaultTitle
 const description =
   makeSiteSettings.description ??
@@ -25,11 +25,11 @@ export const metadata: Metadata = {
   ),
   title,
   description,
-  applicationName: "Recupera",
+  applicationName: "Asclepius",
   appleWebApp: {
     capable: true,
     statusBarStyle: "black-translucent",
-    title: "Recupera",
+    title: "Asclepius",
   },
   robots:
     makeSiteSettings.robots?.index === false

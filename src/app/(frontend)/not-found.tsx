@@ -9,7 +9,7 @@ export default function NotFound() {
         </span>
         <h1 className="mt-4 text-2xl font-semibold tracking-tight">Página no encontrada</h1>
         <p className="mt-2 text-sm leading-relaxed text-[#6b7a76]">
-          La ruta que buscas no existe o fue movida dentro de Recupera.
+          La ruta que buscas no existe o fue movida dentro de Asclepius.
         </p>
         <Link
           className="mt-6 inline-block rounded-xl bg-[#173f39] px-5 py-3 text-xs font-semibold text-white"

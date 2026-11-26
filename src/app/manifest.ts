@@ -2,8 +2,8 @@ import type { MetadataRoute } from 'next'
 
 export default function manifest(): MetadataRoute.Manifest {
   return {
-    name: 'Recupera · Bariatric Care',
-    short_name: 'Recupera',
+    name: 'Asclepius · Bariatric Care',
+    short_name: 'Asclepius',
     description:
       'Acompañamiento nutricional inteligente para la recuperación post-cirugía bariátrica.',
     start_url: '/',

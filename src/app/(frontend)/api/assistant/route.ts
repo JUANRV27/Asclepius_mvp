@@ -1,6 +1,6 @@
 import https from 'node:https'
 import config from '@payload-config'
-import { getPayload } from 'payload'
+import { getPayload, type Payload } from 'payload'
 import { getCurrentAppUser } from '@/lib/app-auth'
 import { DEFAULT_TARGETS, getRecoveryInfo, normalizeId } from '@/lib/clinical'
 
@@ -109,6 +109,90 @@ function buildLocalRagAnswer(
   return `${intro}\n\nRespaldo clínico:\n${snippets.join('\n')}`
 }
 
+async function saveChatTurn(
+  payload: Payload,
+  patientId: number,
+  userMessage: string,
+  assistantReply: {
+    text: string
+    badge: string
+    tone: 'normal' | 'warning' | 'danger'
+    sources?: string[]
+    notice?: string
+  },
+) {
+  await payload.create({
+    collection: 'assistant-messages',
+    overrideAccess: true,
+    data: {
+      patient: patientId,
+      role: 'user',
+      text: userMessage,
+      tone: 'normal',
+    },
+  })
+
+  await payload.create({
+    collection: 'assistant-messages',
+    overrideAccess: true,
+    data: {
+      patient: patientId,
+      role: 'assistant',
+      text: assistantReply.text,
+      badge: assistantReply.badge,
+      tone: assistantReply.tone,
+      sources: assistantReply.sources ?? [],
+      notice: assistantReply.notice,
+    },
+  })
+}
+
+export async function GET() {
+  const user = await getCurrentAppUser()
+  if (!user) return Response.json({ error: 'Debes iniciar sesión.' }, { status: 401 })
+
+  const payload = await getPayload({ config })
+  const res = await payload.find({
+    collection: 'assistant-messages',
+    overrideAccess: true,
+    where: {
+      patient: { equals: normalizeId(user.id) },
+    },
+    sort: 'createdAt',
+    limit: 60,
+    depth: 0,
+  })
+
+  return Response.json({
+    messages: res.docs.map((doc) => ({
+      id: String(doc.id),
+      role: doc.role,
+      text: doc.text,
+      badge: doc.badge ?? undefined,
+      tone: doc.tone ?? 'normal',
+      sources: Array.isArray(doc.sources) ? doc.sources.map(String) : undefined,
+      notice: doc.notice ?? undefined,
+      createdAt: doc.createdAt,
+    })),
+  })
+}
+
+export async function DELETE() {
+  const user = await getCurrentAppUser()
+  if (!user) return Response.json({ error: 'Debes iniciar sesión.' }, { status: 401 })
+
+  const payload = await getPayload({ config })
+  await payload.delete({
+    collection: 'assistant-messages',
+    overrideAccess: true,
+    where: {
+      patient: { equals: normalizeId(user.id) },
+    },
+  })
+
+  return Response.json({ ok: true })
+}
+
 export async function POST(request: Request) {
   const user = await getCurrentAppUser()
   if (!user) return Response.json({ error: 'Debes iniciar sesión.' }, { status: 401 })
@@ -130,28 +214,35 @@ export async function POST(request: Request) {
     )
   }
 
+  const payload = await getPayload({ config })
+  const patientId = normalizeId(user.id)
+
   if (BLOCKED_PATTERNS.some((pattern) => pattern.test(message))) {
-    return Response.json({
-      answer:
-        'No puedo prescribir fármacos ni modificar una indicación médica. Contacta a tu cirujano o nutricionista asignado para revisar ese cambio.',
-      blocked: true,
+    const answer =
+      'No puedo prescribir fármacos ni modificar una indicación médica. Contacta a tu cirujano o nutricionista asignado para revisar ese cambio.'
+    await saveChatTurn(payload, patientId, message, {
+      text: answer,
+      badge: 'Guardrail: bloqueo farmacológico',
+      tone: 'warning',
     })
+    return Response.json({ answer, blocked: true })
   }
 
   if (URGENT_PATTERNS.some((pattern) => pattern.test(message))) {
-    return Response.json({
-      answer:
-        'Lo que describes puede requerir atención clínica. Suspende la ingesta, contacta ahora a tu equipo tratante y acude a urgencias si el síntoma es intenso o progresa.',
-      urgent: true,
+    const answer =
+      'Lo que describes puede requerir atención clínica. Suspende la ingesta, contacta ahora a tu equipo tratante y acude a urgencias si el síntoma es intenso o progresa.'
+    await saveChatTurn(payload, patientId, message, {
+      text: answer,
+      badge: 'Guardrail: alerta clínica urgente',
+      tone: 'danger',
     })
+    return Response.json({ answer, urgent: true })
   }
-
-  const payload = await getPayload({ config })
 
   const prescriptionRes = await payload.find({
     collection: 'prescriptions',
     overrideAccess: true,
-    where: { patient: { equals: normalizeId(user.id) } },
+    where: { patient: { equals: patientId } },
     sort: '-effectiveFrom',
     limit: 1,
     depth: 0,
@@ -167,10 +258,13 @@ export async function POST(request: Request) {
     typeof body?.mealVolumeMl === 'number' ? body.mealVolumeMl : volumeFromMessage
 
   if (Number.isFinite(submittedVolume) && submittedVolume > maxMealVolumeMl) {
-    return Response.json({
-      answer: `El volumen indicado (${submittedVolume} ml) supera el máximo pautado de ${maxMealVolumeMl} ml por ingesta. Reduce la porción, come lentamente y detén la ingesta ante cualquier presión o náusea.`,
-      warning: 'possible-overfill',
+    const answer = `El volumen indicado (${submittedVolume} ml) supera el máximo pautado de ${maxMealVolumeMl} ml por ingesta. Reduce la porción, come lentamente y detén la ingesta ante cualquier presión o náusea.`
+    await saveChatTurn(payload, patientId, message, {
+      text: answer,
+      badge: 'Guardrail: riesgo de sobrellenado',
+      tone: 'warning',
     })
+    return Response.json({ answer, warning: 'possible-overfill' })
   }
 
   const { docs } = await payload.find({
@@ -235,18 +329,26 @@ export async function POST(request: Request) {
           model: process.env.OPENROUTER_MODEL?.trim() || 'openrouter/free',
           extraHeaders: {
             'HTTP-Referer': siteUrl,
-            'X-Title': 'Recupera Bariatric Care',
+            'X-Title': 'Asclepius Bariatric Care',
           },
         }
       : null
 
   if (!llmProvider) {
+    const answer = buildLocalRagAnswer(message, ranked, maxMealVolumeMl)
+    const notice = 'GROQ_API_KEY no está configurada; respondiendo con el motor RAG clínico local.'
+    await saveChatTurn(payload, patientId, message, {
+      text: answer,
+      badge: 'RAG clínico local (ASMBS/IFSO/MINSA/CENAN)',
+      tone: 'normal',
+      sources: topSources,
+      notice,
+    })
     return Response.json({
-      answer: buildLocalRagAnswer(message, ranked, maxMealVolumeMl),
+      answer,
       llmMode: 'local-rag-fallback',
       retrievalMode: 'lexical',
-      providerNotice:
-        'GROQ_API_KEY no está configurada; respondiendo con el motor RAG clínico local.',
+      providerNotice: notice,
       sources: topSources,
     })
   }
@@ -275,7 +377,7 @@ export async function POST(request: Request) {
           {
             role: 'system',
             content:
-              'Eres Asistente Nutri de Recupera, asistente educativo de nutrición bariátrica en Perú. Responde en español claro y breve, priorizando preparaciones limeñas seguras. Usa exclusivamente el contexto clínico proporcionado. Nunca prescribas fármacos, modifiques dosis ni sustituyas al equipo médico. Recuerda siempre porciones pequeñas, masticación lenta y separar líquidos 30 minutos de las comidas. Cita las fuentes como [1], [2].',
+              'Eres Asistente Nutri de Asclepius, asistente educativo de nutrición bariátrica en Perú. Responde en español claro y breve, priorizando preparaciones limeñas seguras. Usa exclusivamente el contexto clínico proporcionado. Nunca prescribas fármacos, modifiques dosis ni sustituyas al equipo médico. Recuerda siempre porciones pequeñas, masticación lenta y separar líquidos 30 minutos de las comidas. Cita las fuentes como [1], [2].',
           },
           {
             role: 'user',
@@ -286,11 +388,20 @@ export async function POST(request: Request) {
     )
 
     if (completion.status < 200 || completion.status >= 300) {
+      const answer = buildLocalRagAnswer(message, ranked, maxMealVolumeMl)
+      const notice = `${llmProvider.label} devolvió HTTP ${completion.status}; se usó respaldo RAG local.`
+      await saveChatTurn(payload, patientId, message, {
+        text: answer,
+        badge: 'RAG clínico local (ASMBS/IFSO/MINSA/CENAN)',
+        tone: 'normal',
+        sources: topSources,
+        notice,
+      })
       return Response.json({
-        answer: buildLocalRagAnswer(message, ranked, maxMealVolumeMl),
+        answer,
         llmMode: 'local-rag-fallback',
         retrievalMode: 'lexical',
-        providerNotice: `${llmProvider.label} devolvió HTTP ${completion.status}; se usó respaldo RAG local.`,
+        providerNotice: notice,
         sources: topSources,
       })
     }
@@ -301,14 +412,30 @@ export async function POST(request: Request) {
     const answer = result.choices?.[0]?.message?.content?.trim()
 
     if (!answer) {
+      const fallbackAnswer = buildLocalRagAnswer(message, ranked, maxMealVolumeMl)
+      const notice = `${llmProvider.label} devolvió una respuesta vacía; se usó respaldo RAG local.`
+      await saveChatTurn(payload, patientId, message, {
+        text: fallbackAnswer,
+        badge: 'RAG clínico local (ASMBS/IFSO/MINSA/CENAN)',
+        tone: 'normal',
+        sources: topSources,
+        notice,
+      })
       return Response.json({
-        answer: buildLocalRagAnswer(message, ranked, maxMealVolumeMl),
+        answer: fallbackAnswer,
         llmMode: 'local-rag-fallback',
         retrievalMode: 'lexical',
-        providerNotice: `${llmProvider.label} devolvió una respuesta vacía; se usó respaldo RAG local.`,
+        providerNotice: notice,
         sources: topSources,
       })
     }
+
+    await saveChatTurn(payload, patientId, message, {
+      text: answer,
+      badge: `${llmProvider.label} · ${llmProvider.model}`,
+      tone: 'normal',
+      sources: topSources,
+    })
 
     return Response.json({
       answer,
@@ -319,11 +446,20 @@ export async function POST(request: Request) {
     })
   } catch (error) {
     const reason = error instanceof Error ? error.message : 'error desconocido'
+    const answer = buildLocalRagAnswer(message, ranked, maxMealVolumeMl)
+    const notice = `No se pudo conectar con ${llmProvider.label} (${reason}); se usó respaldo RAG local.`
+    await saveChatTurn(payload, patientId, message, {
+      text: answer,
+      badge: 'RAG clínico local (ASMBS/IFSO/MINSA/CENAN)',
+      tone: 'normal',
+      sources: topSources,
+      notice,
+    })
     return Response.json({
-      answer: buildLocalRagAnswer(message, ranked, maxMealVolumeMl),
+      answer,
       llmMode: 'local-rag-fallback',
       retrievalMode: 'lexical',
-      providerNotice: `No se pudo conectar con ${llmProvider.label} (${reason}); se usó respaldo RAG local.`,
+      providerNotice: notice,
       sources: topSources,
     })
   }

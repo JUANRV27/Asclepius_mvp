@@ -50,7 +50,7 @@ export default function AuthForm() {
                 <ArrowLeft size={17} />
               </Link>
               <span className="text-[10px] font-semibold uppercase tracking-[0.2em] text-[#b9d0ca] lg:hidden">
-                Recupera
+                Asclepius
               </span>
             </div>
 

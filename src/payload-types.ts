@@ -162,6 +162,7 @@ export interface Config {
     'daily-logs': DailyLog;
     prescriptions: Prescription;
     'knowledge-sources': KnowledgeSource;
+    'assistant-messages': AssistantMessage;
     media: Media;
     folders: Folder;
     tags: Tag;
@@ -178,6 +179,7 @@ export interface Config {
     'daily-logs': DailyLogsSelect<false> | DailyLogsSelect<true>;
     prescriptions: PrescriptionsSelect<false> | PrescriptionsSelect<true>;
     'knowledge-sources': KnowledgeSourcesSelect<false> | KnowledgeSourcesSelect<true>;
+    'assistant-messages': AssistantMessagesSelect<false> | AssistantMessagesSelect<true>;
     media: MediaSelect<false> | MediaSelect<true>;
     folders: FoldersSelect<false> | FoldersSelect<true>;
     tags: TagsSelect<false> | TagsSelect<true>;
@@ -499,6 +501,48 @@ export interface KnowledgeSource {
 }
 /**
  * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "assistant-messages".
+ */
+export interface AssistantMessage {
+  id: number;
+  patient: number | User;
+  role: 'user' | 'assistant';
+  text: string;
+  badge?: string | null;
+  tone?: ('normal' | 'warning' | 'danger') | null;
+  sources?:
+    | {
+        [k: string]: unknown;
+      }
+    | unknown[]
+    | string
+    | number
+    | boolean
+    | null;
+  notice?: string | null;
+  createdBy?:
+    | ({
+        relationTo: 'admins';
+        value: number | Admin;
+      } | null)
+    | ({
+        relationTo: 'users';
+        value: number | User;
+      } | null);
+  updatedBy?:
+    | ({
+        relationTo: 'admins';
+        value: number | Admin;
+      } | null)
+    | ({
+        relationTo: 'users';
+        value: number | User;
+      } | null);
+  updatedAt: string;
+  createdAt: string;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
  * via the `definition` "media".
  */
 export interface Media {
@@ -654,6 +698,10 @@ export interface PayloadLockedDocument {
     | ({
         relationTo: 'knowledge-sources';
         value: number | KnowledgeSource;
+      } | null)
+    | ({
+        relationTo: 'assistant-messages';
+        value: number | AssistantMessage;
       } | null)
     | ({
         relationTo: 'media';
@@ -895,6 +943,23 @@ export interface KnowledgeSourcesSelect<T extends boolean = true> {
 }
 /**
  * This interface was referenced by `Config`'s JSON-Schema
+ * via the `definition` "assistant-messages_select".
+ */
+export interface AssistantMessagesSelect<T extends boolean = true> {
+  patient?: T;
+  role?: T;
+  text?: T;
+  badge?: T;
+  tone?: T;
+  sources?: T;
+  notice?: T;
+  createdBy?: T;
+  updatedBy?: T;
+  updatedAt?: T;
+  createdAt?: T;
+}
+/**
+ * This interface was referenced by `Config`'s JSON-Schema
  * via the `definition` "media_select".
  */
 export interface MediaSelect<T extends boolean = true> {
@@ -1042,7 +1107,15 @@ export interface CollectionQueryWidget {
   data?: {
     title?: string | null;
     relatedCollection:
-      'admins' | 'users' | 'daily-logs' | 'prescriptions' | 'knowledge-sources' | 'media' | 'folders' | 'tags';
+      | 'admins'
+      | 'users'
+      | 'daily-logs'
+      | 'prescriptions'
+      | 'knowledge-sources'
+      | 'assistant-messages'
+      | 'media'
+      | 'folders'
+      | 'tags';
     where?:
       | {
           [k: string]: unknown;
@@ -1065,7 +1138,17 @@ export interface CollectionQueryWidget {
 export interface ActivityWidget {
   data?: {
     excludedCollections?:
-      | ('admins' | 'users' | 'daily-logs' | 'prescriptions' | 'knowledge-sources' | 'media' | 'folders' | 'tags')[]
+      | (
+          | 'admins'
+          | 'users'
+          | 'daily-logs'
+          | 'prescriptions'
+          | 'knowledge-sources'
+          | 'assistant-messages'
+          | 'media'
+          | 'folders'
+          | 'tags'
+        )[]
       | null;
   };
   width: 'small' | 'medium' | 'large' | 'x-large' | 'full';

@@ -1,5 +1,9 @@
 @import "tailwindcss";
 
+html {
+  font-size: clamp(16px, 0.35vw + 14.5px, 20px);
+}
+
 .figma-custom-code-fragment {
   display: contents;
 }

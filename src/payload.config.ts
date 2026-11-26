@@ -7,6 +7,7 @@ import { lexicalEditor } from '@payloadcms/richtext-lexical'
 import { es as adminLanguage } from '@payloadcms/translations/languages/es'
 import { buildConfig } from 'payload'
 import { Admins } from './collections/Admins'
+import { AssistantMessages } from './collections/AssistantMessages'
 import { DailyLogs } from './collections/DailyLogs'
 import { Folders } from './collections/Folders'
 import { KnowledgeSources } from './collections/KnowledgeSources'
@@ -26,6 +27,7 @@ if (databaseUrl.startsWith('file:')) {
 
 export default buildConfig({
   secret: process.env.PAYLOAD_SECRET || 'recupera-local-dev-secret-change-in-production',
+  cors: '*',
   db: sqliteAdapter({
     client: {
       url: databaseUrl,
@@ -49,6 +51,7 @@ export default buildConfig({
     DailyLogs,
     Prescriptions,
     KnowledgeSources,
+    AssistantMessages,
     Media,
     Folders,
     Tags,

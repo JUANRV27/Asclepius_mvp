@@ -259,6 +259,13 @@ function WeightTrendChart({
   )
 }
 
+const WELCOME_MESSAGE: ChatMessage = {
+  id: 'welcome',
+  role: 'assistant',
+  text: 'Hola. Puedo orientarte sobre preparaciones limeñas adaptadas, control de volumen gástrico y hábitos postoperatorios con respaldo ASMBS, IFSO, MINSA y CENAN.',
+  badge: 'RAG clínico activo',
+}
+
 export default function BariatricApp() {
   const router = useRouter()
   const [activeTab, setActiveTab] = useState<TabKey>('Inicio')
@@ -297,14 +304,7 @@ export default function BariatricApp() {
 
   const [prompt, setPrompt] = useState('')
   const [sending, setSending] = useState(false)
-  const [messages, setMessages] = useState<ChatMessage[]>([
-    {
-      id: 'welcome',
-      role: 'assistant',
-      text: 'Hola. Puedo orientarte sobre preparaciones limeñas adaptadas, control de volumen gástrico y hábitos postoperatorios con respaldo ASMBS, IFSO, MINSA y CENAN.',
-      badge: 'RAG clínico activo',
-    },
-  ])
+  const [messages, setMessages] = useState<ChatMessage[]>([WELCOME_MESSAGE])
 
   const loadAppData = useCallback(async () => {
     try {
@@ -329,10 +329,21 @@ export default function BariatricApp() {
             : '',
         )
 
-        const logsRes = await fetch('/api/daily-logs', { cache: 'no-store' })
+        const [logsRes, assistantRes] = await Promise.all([
+          fetch('/api/daily-logs', { cache: 'no-store' }),
+          fetch('/api/assistant', { cache: 'no-store' }),
+        ])
         if (logsRes.ok) {
           const logsJson = (await logsRes.json()) as DailyLogsResponse
           setLogsData(logsJson)
+        }
+        if (assistantRes.ok) {
+          const assistantJson = (await assistantRes.json()) as { messages?: ChatMessage[] }
+          if (Array.isArray(assistantJson.messages) && assistantJson.messages.length > 0) {
+            setMessages([WELCOME_MESSAGE, ...assistantJson.messages])
+          } else {
+            setMessages([WELCOME_MESSAGE])
+          }
         }
       } else {
         setLogsData(null)
@@ -424,9 +435,16 @@ export default function BariatricApp() {
   }
 
   const handleAddWater = async (deltaMl: number) => {
+    const label = deltaMl >= 0 ? `Se sumaron ${deltaMl} ml` : `Se restaron ${Math.abs(deltaMl)} ml`
+    await submitDailyLogAction({ action: 'add-water', deltaMl }, `${label} de hidratación.`)
+  }
+
+  const handleSetWater = async (waterMl: number) => {
     await submitDailyLogAction(
-      { action: 'add-water', deltaMl },
-      `Se sumaron ${deltaMl} ml de hidratación.`,
+      { action: 'add-water', waterMl },
+      waterMl === 0
+        ? 'Registro de agua de hoy reiniciado a 0 ml.'
+        : `Hidratación de hoy ajustada a ${waterMl} ml.`,
     )
   }
 
@@ -573,6 +591,11 @@ export default function BariatricApp() {
     void sendMessage()
   }
 
+  const handleClearChat = async () => {
+    await fetch('/api/assistant', { method: 'DELETE' })
+    setMessages([WELCOME_MESSAGE])
+  }
+
   const handleLogout = async () => {
     await fetch('/api/app-logout', { method: 'POST' })
     setSession({
@@ -674,7 +697,7 @@ export default function BariatricApp() {
             </div>
             <div>
               <p className="text-[10px] font-semibold uppercase tracking-[0.2em] text-[#b9d0ca]">
-                Recupera
+                Asclepius
               </p>
               <p className="text-base font-semibold leading-none">Bariatric Care</p>
             </div>
@@ -754,7 +777,7 @@ export default function BariatricApp() {
               </div>
               <div>
                 <p className="text-[10px] font-semibold uppercase tracking-[0.2em] text-[#b9d0ca]">
-                  Recupera
+                  Asclepius
                 </p>
                 <p className="text-[14px] font-semibold leading-none">Bariatric Care</p>
               </div>
@@ -867,7 +890,7 @@ export default function BariatricApp() {
           </div>
         )}
 
-        <div className="mx-auto max-w-5xl px-4 lg:px-8 lg:pt-7">
+        <div className="w-full px-4 lg:px-8 lg:pt-7">
           {activeTab === 'Inicio' && (
             <div className="mt-5 space-y-6 lg:mt-0">
               {!loading && !isAuthenticated ? (
@@ -1141,6 +1164,39 @@ export default function BariatricApp() {
 
                     <div className="mt-5">
                       <h3 className="text-xs font-semibold uppercase tracking-wider text-[#6a7b77]">
+                        Hidratación de hoy
+                      </h3>
+                      <div className="mt-2 mb-4 flex items-center justify-between rounded-2xl border border-[#e6ece9] bg-[#f7fbfd] px-3.5 py-2.5 text-xs">
+                        <div>
+                          <p className="font-semibold text-[#173f39]">
+                            {waterActual} / {targets.dailyWaterMl} ml
+                          </p>
+                          <p className="text-[10px] text-[#27677f]">
+                            Puedes corregir o reiniciar si te equivocaste
+                          </p>
+                        </div>
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            disabled={savingLog || waterActual === 0}
+                            onClick={() => void handleAddWater(-150)}
+                            className="rounded-lg border border-[#d6e3e8] bg-white px-2.5 py-1.5 text-[11px] font-semibold text-[#27677f] disabled:opacity-40"
+                          >
+                            -150 ml
+                          </button>
+                          <button
+                            type="button"
+                            disabled={savingLog || waterActual === 0}
+                            onClick={() => void handleSetWater(0)}
+                            aria-label="Reiniciar agua de hoy"
+                            className="grid size-8 place-items-center rounded-lg text-[#8d9a96] hover:bg-[#fff0ed] hover:text-[#a84638] disabled:opacity-40"
+                          >
+                            <Trash2 size={14} />
+                          </button>
+                        </div>
+                      </div>
+
+                      <h3 className="text-xs font-semibold uppercase tracking-wider text-[#6a7b77]">
                         Ingestas registradas hoy ({mealsCount})
                       </h3>
                       {mealsCount === 0 ? (
@@ -1228,7 +1284,7 @@ export default function BariatricApp() {
 
           {activeTab === 'Asistente' && (
             <div className="mt-5 lg:mt-0">
-              <div className="mx-auto max-w-3xl rounded-[28px] bg-white p-5 shadow-[0_12px_40px_rgba(27,63,57,0.08)] sm:p-6">
+              <div className="w-full rounded-[28px] bg-white p-5 shadow-[0_12px_40px_rgba(27,63,57,0.08)] sm:p-6">
                 <div className="flex items-center justify-between">
                   <div className="flex items-center gap-2.5">
                     <div className="grid size-10 place-items-center rounded-2xl bg-[#173f39] text-[#d7f06c]">
@@ -1239,13 +1295,24 @@ export default function BariatricApp() {
                       <p className="text-[11px] text-[#6f7e7a]">Guías ASMBS · IFSO · MINSA · CENAN</p>
                     </div>
                   </div>
-                  <span
-                    className={`rounded-full px-2.5 py-1 text-[10px] font-semibold ${
-                      isUnlocked ? 'bg-[#e6f4ed] text-[#146c5a]' : 'bg-[#fff1df] text-[#9b531b]'
-                    }`}
-                  >
-                    {isUnlocked ? 'Mes 5+ activo' : 'Bloqueado < Mes 5'}
-                  </span>
+                  <div className="flex items-center gap-2">
+                    {isUnlocked && messages.length > 1 && (
+                      <button
+                        type="button"
+                        onClick={() => void handleClearChat()}
+                        className="rounded-full border border-[#dce5e2] px-2.5 py-1 text-[10px] font-semibold text-[#5f6e6a] hover:border-[#a84638] hover:text-[#a84638]"
+                      >
+                        Limpiar chat
+                      </button>
+                    )}
+                    <span
+                      className={`rounded-full px-2.5 py-1 text-[10px] font-semibold ${
+                        isUnlocked ? 'bg-[#e6f4ed] text-[#146c5a]' : 'bg-[#fff1df] text-[#9b531b]'
+                      }`}
+                    >
+                      {isUnlocked ? 'Mes 5+ activo' : 'Bloqueado < Mes 5'}
+                    </span>
+                  </div>
                 </div>
 
                 {!isAuthenticated ? (
@@ -1351,7 +1418,7 @@ export default function BariatricApp() {
 
           {activeTab === 'Perfil' && (
             <div className="mt-5 lg:mt-0">
-              <div className="mx-auto max-w-2xl rounded-[28px] bg-white p-5 shadow-[0_12px_40px_rgba(27,63,57,0.08)] sm:p-6">
+              <div className="w-full rounded-[28px] bg-white p-5 shadow-[0_12px_40px_rgba(27,63,57,0.08)] sm:p-6">
                 <p className="text-[11px] font-bold uppercase tracking-[0.14em] text-[#6a7b77]">
                   Ficha clínica
                 </p>
@@ -1616,6 +1683,25 @@ export default function BariatricApp() {
                       +{ml} ml
                     </button>
                   ))}
+                </div>
+
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    disabled={savingLog || waterActual === 0}
+                    onClick={() => void handleAddWater(-150)}
+                    className="rounded-xl border border-[#e3e9e6] bg-white py-2.5 text-xs font-semibold text-[#55635f] transition hover:border-[#a84638] hover:text-[#a84638] disabled:opacity-40"
+                  >
+                    Restar 150 ml
+                  </button>
+                  <button
+                    type="button"
+                    disabled={savingLog || waterActual === 0}
+                    onClick={() => void handleSetWater(0)}
+                    className="rounded-xl border border-[#f2c6be] bg-[#fff4f1] py-2.5 text-xs font-semibold text-[#a84638] transition hover:bg-[#ffe8e2] disabled:opacity-40"
+                  >
+                    Reiniciar hoy (0 ml)
+                  </button>
                 </div>
 
                 <form
