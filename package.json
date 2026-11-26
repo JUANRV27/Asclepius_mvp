@@ -1,21 +1,22 @@
 {
-  "name": "figma-make-app",
+  "name": "asclepius-recupera-mvp",
   "private": true,
-  "version": "0.0.0",
+  "version": "0.1.0",
   "type": "module",
   "scripts": {
-    "dev": "NODE_OPTIONS=\"${NODE_OPTIONS:-} --no-deprecation\" next dev --port ${PORT:-3000} --hostname ${FIGMA_DEV_SERVER_HOST:-0.0.0.0}",
-    "build": "NODE_OPTIONS=\"${NODE_OPTIONS:-} --no-deprecation\" payload build",
-    "start": "NODE_OPTIONS=\"${NODE_OPTIONS:-} --no-deprecation\" next start",
+    "dev": "NODE_OPTIONS=\"${NODE_OPTIONS:-} --no-deprecation --dns-result-order=ipv4first\" next dev --port ${PORT:-3000}",
+    "build": "NODE_OPTIONS=\"${NODE_OPTIONS:-} --no-deprecation\" next build",
+    "start": "NODE_OPTIONS=\"${NODE_OPTIONS:-} --no-deprecation --dns-result-order=ipv4first\" next start",
     "format": "oxfmt",
+    "typecheck": "tsc --noEmit",
+    "seed": "NODE_OPTIONS=\"${NODE_OPTIONS:-} --no-deprecation\" tsx --env-file-if-exists=.env src/seed.ts",
     "generate:importmap": "NODE_OPTIONS=\"${NODE_OPTIONS:-} --no-deprecation\" payload generate:importmap",
     "generate:types": "NODE_OPTIONS=\"${NODE_OPTIONS:-} --no-deprecation\" payload generate:types",
     "payload": "NODE_OPTIONS=\"${NODE_OPTIONS:-} --no-deprecation\" payload"
   },
   "dependencies": {
-    "@payloadcms/figma": "1.0.0-beta.4",
+    "@payloadcms/db-sqlite": "4.0.0-beta.11",
     "@payloadcms/next": "4.0.0-beta.11",
-    "@payloadcms/plugin-cloud-storage": "4.0.0-beta.11",
     "@payloadcms/plugin-mcp": "4.0.0-beta.11",
     "@payloadcms/richtext-lexical": "4.0.0-beta.11",
     "@payloadcms/translations": "4.0.0-beta.11",
@@ -38,11 +39,11 @@
     "oxfmt": "^0.73.0",
     "postcss": "^8.5.0",
     "tailwindcss": "^4.0.0",
+    "tsx": "^4.19.2",
     "typescript": "6.0.3"
   },
   "engines": {
-    "node": "^24.22.3 || >=26.13.1",
-    "pnpm": "^9 || ^10 || ^11"
+    "node": ">=22.0.0"
   },
   "pnpm": {
     "onlyBuiltDependencies": [

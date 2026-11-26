@@ -1,103 +1,129 @@
+import https from 'node:https'
 import config from '@payload-config'
 import { getPayload } from 'payload'
 import { getCurrentAppUser } from '@/lib/app-auth'
+import { DEFAULT_TARGETS, getRecoveryInfo, normalizeId } from '@/lib/clinical'
+
+function postJsonIpv4(
+  urlString: string,
+  headers: Record<string, string>,
+  body: Record<string, unknown>,
+  timeoutMs = 20000,
+): Promise<{ status: number; body: string }> {
+  return new Promise((resolve, reject) => {
+    const url = new URL(urlString)
+    const payload = JSON.stringify(body)
+    const req = https.request(
+      {
+        hostname: url.hostname,
+        port: url.port ? Number(url.port) : 443,
+        path: `${url.pathname}${url.search}`,
+        method: 'POST',
+        family: 4,
+        timeout: timeoutMs,
+        headers: {
+          ...headers,
+          'Content-Length': Buffer.byteLength(payload),
+        },
+      },
+      (res) => {
+        const chunks: Buffer[] = []
+        res.on('data', (chunk) => chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)))
+        res.on('end', () => {
+          resolve({
+            status: res.statusCode ?? 500,
+            body: Buffer.concat(chunks).toString('utf8'),
+          })
+        })
+      },
+    )
+    req.on('timeout', () => req.destroy(new Error('ETIMEDOUT')))
+    req.on('error', reject)
+    req.write(payload)
+    req.end()
+  })
+}
 
 const BLOCKED_PATTERNS = [
-  /\b(medicamento|fármaco|pastilla|dosis|receta|antibiótico|analgésico)\b/i,
-  /\b(suspender|cambiar|aumentar|reducir)\b.{0,35}\b(indicación|indicacion|tratamiento|dosis|medicación|medicacion)\b/i,
+  /\b(medicamento|fármaco|farmaco|pastilla|dosis|receta|antibiótico|antibiotico|analgésico|analgesico|omeprazol|ibuprofeno|paracetamol)\b/i,
+  /\b(suspender|cambiar|aumentar|reducir|tomar)\b.{0,35}\b(indicación|indicacion|tratamiento|dosis|medicación|medicacion|pastilla)\b/i,
 ]
 
 const URGENT_PATTERNS = [
-  /\b(sangrado|desmayo|dolor intenso|no puedo beber|v[oó]mitos? persistentes?)\b/i,
+  /\b(sangrado|desmayo|dolor intenso|no puedo beber|v[oó]mitos? persistentes?|hematemesis|melena)\b/i,
   /\b(taquicardia|palpitaciones)\b/i,
 ]
 
+const SPANISH_STOPWORDS = new Set([
+  'para', 'como', 'cómo', 'esta', 'este', 'esto', 'estos', 'estas', 'sobre',
+  'pero', 'porque', 'cuando', 'donde', 'quien', 'cual', 'unos', 'unas', 'tiene',
+  'tengo', 'puedo', 'quiero', 'hacer', 'tomar', 'comer', 'algo', 'despues',
+  'después', 'antes', 'entre', 'hacia', 'desde', 'hasta', 'muy', 'mas', 'más',
+])
+
 type Chunk = {
-  cacheKey: string
   content: string
   heading?: string | null
   embedding?: unknown
   source: string
 }
 
-const runtimeEmbeddingCache = new Map<string, number[]>()
+const normalizeText = (value: string) =>
+  value
+    .toLocaleLowerCase('es')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
 
-const cosineSimilarity = (a: number[], b: number[]) => {
-  if (a.length !== b.length || a.length === 0) return 0
-  let dot = 0
-  let normA = 0
-  let normB = 0
-  for (let index = 0; index < a.length; index += 1) {
-    dot += a[index] * b[index]
-    normA += a[index] ** 2
-    normB += b[index] ** 2
-  }
-  return dot / (Math.sqrt(normA) * Math.sqrt(normB) || 1)
-}
+const extractTerms = (message: string) =>
+  normalizeText(message)
+    .split(/[^a-z0-9]+/)
+    .filter((term) => term.length > 3 && !SPANISH_STOPWORDS.has(term))
 
-async function embedBatch(inputs: string[], apiKey: string): Promise<number[][] | null> {
-  if (inputs.length === 0) return []
-  const response = await fetch('https://api.openai.com/v1/embeddings', {
-    method: 'POST',
-    headers: {
-      Authorization: `Bearer ${apiKey}`,
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify({ model: 'text-embedding-3-small', input: inputs }),
-  })
-
-  if (!response.ok) return null
-  const payload = (await response.json()) as { data?: Array<{ embedding?: number[] }> }
-  const vectors = (payload.data ?? []).map((item) => item.embedding)
-  if (vectors.length !== inputs.length || vectors.some((vec) => !Array.isArray(vec))) {
-    return null
-  }
-  return vectors as number[][]
-}
-
-async function verifyOpenAIKeyViaModels(apiKey: string): Promise<{ valid: boolean; status: number }> {
-  try {
-    const response = await fetch('https://api.openai.com/v1/models', {
-      method: 'GET',
-      headers: {
-        Authorization: `Bearer ${apiKey}`,
-      },
-    })
-    return { valid: response.ok, status: response.status }
-  } catch {
-    return { valid: false, status: 0 }
-  }
-}
-
-function buildGroundedPreviewFallback(message: string, ranked: Array<Chunk & { score: number }>) {
-  const lower = message.toLocaleLowerCase('es')
+function buildLocalRagAnswer(
+  message: string,
+  ranked: Array<Chunk & { score: number }>,
+  maxMealVolumeMl: number,
+) {
+  const lower = normalizeText(message)
   const mentionsLimaDish =
-    /(limen|limeñ|aji|ají|causa|caldo|pure|puré|pescado|pollo|guiso|ceviche|quinua|zapallo)/.test(lower)
-  const topSnippet = ranked[0]?.content
-    ? ` Según ${ranked[0].source}: "${ranked[0].content}"`
-    : ''
+    /(limen|aji|causa|caldo|pure|pescado|pollo|guiso|ceviche|quinua|zapallo|papa|sudado|almuerzo|cena)/.test(
+      lower,
+    )
 
-  const dishGuidance = mentionsLimaDish
-    ? 'Para preparaciones limeñas en esta etapa, prioriza versiones suaves y bajas en grasa o picante (por ejemplo, puré de zapallo o papa amarilla con pollo deshilachado o pescado blanco al vapor, sin aderezos pesados ni ají irritante) [1][2].'
-    : 'Prioriza proteínas magras bien cocidas y texturas suaves adaptadas a la pauta de tu nutricionista [1][2].'
+  const snippets = ranked
+    .slice(0, 2)
+    .filter((item) => item.content)
+    .map(
+      (item, index) =>
+        `[${index + 1}] ${item.source}${item.heading ? ` (${item.heading})` : ''}: ${item.content}`,
+    )
 
-  return `${dishGuidance}${topSnippet} Recuerda mantener porciones pequeñas, masticar lentamente y no beber líquidos junto con la comida.`
+  const intro = mentionsLimaDish
+    ? `Para preparaciones limeñas en tu etapa actual, prioriza proteínas magras bien cocidas, texturas suaves sin aderezos pesados ni ají irritante, y respeta un volumen máximo de ${maxMealVolumeMl} ml por ingesta.`
+    : `De acuerdo con las guías clínicas cargadas, prioriza proteína de alto valor biológico, porciones de hasta ${maxMealVolumeMl} ml, masticación lenta y separación de líquidos por 30 minutos.`
+
+  if (snippets.length === 0) {
+    return `${intro} Recuerda seguir la pauta personalizada de tu nutricionista.`
+  }
+
+  return `${intro}\n\nRespaldo clínico:\n${snippets.join('\n')}`
 }
 
 export async function POST(request: Request) {
   const user = await getCurrentAppUser()
   if (!user) return Response.json({ error: 'Debes iniciar sesión.' }, { status: 401 })
 
-  const body = (await request.json().catch(() => null)) as { message?: unknown; mealVolumeMl?: unknown } | null
+  const body = (await request.json().catch(() => null)) as {
+    message?: unknown
+    mealVolumeMl?: unknown
+  } | null
   const message = typeof body?.message === 'string' ? body.message.trim().slice(0, 1200) : ''
   if (!message) return Response.json({ error: 'Escribe una consulta.' }, { status: 400 })
 
-  const surgeryDate = typeof user.surgeryDate === 'string' ? new Date(user.surgeryDate) : null
-  const monthsSinceSurgery = surgeryDate
-    ? (Date.now() - surgeryDate.getTime()) / (1000 * 60 * 60 * 24 * 30.44)
-    : 0
+  const recovery = getRecoveryInfo(typeof user.surgeryDate === 'string' ? user.surgeryDate : null)
+  const isUnlocked = user.role === 'professional' ? true : recovery.assistantUnlocked
 
-  if (monthsSinceSurgery < 5) {
+  if (!isUnlocked) {
     return Response.json(
       { error: 'El asistente se habilita al completar el mes 5 de recuperación.' },
       { status: 403 },
@@ -120,20 +146,33 @@ export async function POST(request: Request) {
     })
   }
 
-  const volumeFromMessage = Number(message.match(/(\d{2,3})\s*ml/i)?.[1])
-  const submittedVolume = typeof body?.mealVolumeMl === 'number' ? body.mealVolumeMl : volumeFromMessage
-  if (Number.isFinite(submittedVolume) && submittedVolume > 150) {
+  const payload = await getPayload({ config })
+
+  const prescriptionRes = await payload.find({
+    collection: 'prescriptions',
+    overrideAccess: true,
+    where: { patient: { equals: normalizeId(user.id) } },
+    sort: '-effectiveFrom',
+    limit: 1,
+    depth: 0,
+  })
+  const prescription = prescriptionRes.docs[0]
+  const maxMealVolumeMl = prescription?.maxMealVolumeMl ?? DEFAULT_TARGETS.maxMealVolumeMl
+  const dailyProteinGrams = prescription?.dailyProteinGrams ?? DEFAULT_TARGETS.dailyProteinGrams
+  const dailyWaterMl = prescription?.dailyWaterMl ?? DEFAULT_TARGETS.dailyWaterMl
+
+  const volumeMatch = message.match(/(\d{2,4})\s*ml/i)?.[1]
+  const volumeFromMessage = volumeMatch ? Number(volumeMatch) : Number.NaN
+  const submittedVolume =
+    typeof body?.mealVolumeMl === 'number' ? body.mealVolumeMl : volumeFromMessage
+
+  if (Number.isFinite(submittedVolume) && submittedVolume > maxMealVolumeMl) {
     return Response.json({
-      answer:
-        `El volumen indicado (${submittedVolume} ml) puede sobrepasar la tolerancia habitual de una ingesta postoperatoria. No continúes si hay presión, dolor o náuseas; respeta el volumen pautado por tu nutricionista y come lentamente.`,
+      answer: `El volumen indicado (${submittedVolume} ml) supera el máximo pautado de ${maxMealVolumeMl} ml por ingesta. Reduce la porción, come lentamente y detén la ingesta ante cualquier presión o náusea.`,
       warning: 'possible-overfill',
     })
   }
 
-  const apiKey = process.env.APP_OPENAI_API_KEY?.trim()
-  if (!apiKey) return Response.json({ error: 'El asistente no está configurado.' }, { status: 503 })
-
-  const payload = await getPayload({ config })
   const { docs } = await payload.find({
     collection: 'knowledge-sources',
     overrideAccess: true,
@@ -143,8 +182,7 @@ export async function POST(request: Request) {
   })
 
   const chunks: Chunk[] = docs.flatMap((document) =>
-    (document.chunks ?? []).map((chunk, chunkIdx) => ({
-      cacheKey: `${document.id}:${chunk.id ?? chunkIdx}:${chunk.content}`,
+    (document.chunks ?? []).map((chunk) => ({
       content: chunk.content,
       heading: chunk.heading,
       embedding: chunk.embedding,
@@ -152,136 +190,141 @@ export async function POST(request: Request) {
     })),
   )
 
-  const uncachedChunks = chunks.filter((chunk) => {
-    const stored =
-      Array.isArray(chunk.embedding) && chunk.embedding.every((item) => typeof item === 'number')
-    return !stored && !runtimeEmbeddingCache.has(chunk.cacheKey)
-  })
-
-  const batchInputs = [
-    message,
-    ...uncachedChunks.map((chunk) =>
-      chunk.heading ? `${chunk.heading}\n${chunk.content}` : chunk.content,
-    ),
-  ]
-  const batchVectors = await embedBatch(batchInputs, apiKey)
-  const queryVector = batchVectors?.[0] ?? null
-
-  if (batchVectors) {
-    uncachedChunks.forEach((chunk, index) => {
-      const vec = batchVectors[index + 1]
-      if (vec) runtimeEmbeddingCache.set(chunk.cacheKey, vec)
-    })
-  }
-
-  const terms = message.toLocaleLowerCase('es').split(/\W+/).filter((term) => term.length > 3)
-  let usedVectorCount = 0
+  const terms = extractTerms(message)
   const ranked = chunks
     .map((chunk) => {
-      const vector = Array.isArray(chunk.embedding) && chunk.embedding.every((item) => typeof item === 'number')
-        ? (chunk.embedding as number[])
-        : (runtimeEmbeddingCache.get(chunk.cacheKey) ?? null)
-      if (queryVector && vector) usedVectorCount += 1
-      const lexical = terms.reduce(
-        (score, term) => score + (chunk.content.toLocaleLowerCase('es').includes(term) ? 1 : 0),
-        0,
-      )
-      return { ...chunk, score: queryVector && vector ? cosineSimilarity(queryVector, vector) : lexical }
+      const normalizedHeading = normalizeText(chunk.heading ?? '')
+      const normalizedContent = normalizeText(chunk.content)
+      const lexicalScore = terms.reduce((score, term) => {
+        const headingHit = normalizedHeading.includes(term) ? 2 : 0
+        const contentHit = normalizedContent.includes(term) ? 1 : 0
+        return score + headingHit + contentHit
+      }, 0)
+      return { ...chunk, score: lexicalScore }
     })
     .sort((a, b) => b.score - a.score)
     .slice(0, 5)
 
+  const topSources = Array.from(new Set(ranked.filter((c) => c.content).map((c) => c.source)))
   const context = ranked
-    .map((chunk, index) => `[${index + 1}] ${chunk.source}${chunk.heading ? ` — ${chunk.heading}` : ''}\n${chunk.content}`)
+    .map(
+      (chunk, index) =>
+        `[${index + 1}] ${chunk.source}${chunk.heading ? ` — ${chunk.heading}` : ''}\n${chunk.content}`,
+    )
     .join('\n\n')
 
-  const completion = await fetch('https://api.openai.com/v1/chat/completions', {
-    method: 'POST',
-    headers: {
-      Authorization: `Bearer ${apiKey}`,
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify({
-      model: 'gpt-4o-mini',
-      temperature: 0.2,
-      messages: [
-        {
-          role: 'system',
-          content:
-            'Eres un asistente educativo de nutrición bariátrica en Perú. Responde en español claro y breve, priorizando preparaciones limeñas apropiadas. Usa solo el contexto proporcionado. Nunca prescribas fármacos, cambies indicaciones médicas ni sustituyas al equipo tratante. Recuerda: porciones pequeñas, masticación lenta y no beber líquidos junto con la comida. Cita las fuentes con [n].',
-        },
-        {
-          role: 'user',
-          content: `CONTEXTO CLÍNICO:\n${context || 'No hay fragmentos clínicos disponibles.'}\n\nCONSULTA:\n${message}`,
-        },
-      ],
-    }),
-  })
+  const groqKey = process.env.GROQ_API_KEY?.trim()
+  const openRouterKey = process.env.OPENROUTER_API_KEY?.trim()
+  const siteUrl = process.env.NEXT_PUBLIC_SITE_URL?.trim() || 'http://localhost:3000'
 
-  if (!completion.ok) {
-    const rawErrorText = await completion.text().catch(() => '')
-    let errPayload: { error?: { code?: string; type?: string } } | null = null
-    try {
-      errPayload = JSON.parse(rawErrorText) as { error?: { code?: string; type?: string } }
-    } catch {
-      errPayload = null
-    }
-
-    if (completion.status === 520 && rawErrorText.includes('Origin is disallowed')) {
-      const keyCheck = await verifyOpenAIKeyViaModels(apiKey)
-      if (!keyCheck.valid) {
-        return Response.json(
-          {
-            error:
-              keyCheck.status === 401
-                ? 'La clave configurada en APP_OPENAI_API_KEY fue rechazada por OpenAI (401 invalid_api_key).'
-                : `No se pudo validar APP_OPENAI_API_KEY (HTTP ${keyCheck.status}).`,
-            openaiKeyVerified: false,
-            providerStatus: keyCheck.status,
-          },
-          { status: 502 },
-        )
+  const llmProvider = groqKey
+    ? {
+        mode: 'groq' as const,
+        label: 'Groq',
+        endpoint: 'https://api.groq.com/openai/v1/chat/completions',
+        apiKey: groqKey,
+        model: process.env.GROQ_MODEL?.trim() || 'openai/gpt-oss-120b',
+        extraHeaders: {} as Record<string, string>,
       }
+    : openRouterKey
+      ? {
+          mode: 'openrouter' as const,
+          label: 'OpenRouter',
+          endpoint: 'https://openrouter.ai/api/v1/chat/completions',
+          apiKey: openRouterKey,
+          model: process.env.OPENROUTER_MODEL?.trim() || 'openrouter/free',
+          extraHeaders: {
+            'HTTP-Referer': siteUrl,
+            'X-Title': 'Recupera Bariatric Care',
+          },
+        }
+      : null
 
-      const uniqueSources = Array.from(new Set(ranked.map((chunk) => chunk.source)))
+  if (!llmProvider) {
+    return Response.json({
+      answer: buildLocalRagAnswer(message, ranked, maxMealVolumeMl),
+      llmMode: 'local-rag-fallback',
+      retrievalMode: 'lexical',
+      providerNotice:
+        'GROQ_API_KEY no está configurada; respondiendo con el motor RAG clínico local.',
+      sources: topSources,
+    })
+  }
+
+  const patientSummary = [
+    `Fase actual: ${recovery.phaseTitle}`,
+    user.surgeryTechnique ? `Técnica: ${user.surgeryTechnique}` : null,
+    `Metas diarias: ${dailyProteinGrams} g proteína, ${dailyWaterMl} ml agua, máximo ${maxMealVolumeMl} ml por ingesta`,
+  ]
+    .filter(Boolean)
+    .join(' | ')
+
+  try {
+    const completion = await postJsonIpv4(
+      llmProvider.endpoint,
+      {
+        Authorization: `Bearer ${llmProvider.apiKey}`,
+        'Content-Type': 'application/json',
+        ...llmProvider.extraHeaders,
+      },
+      {
+        model: llmProvider.model,
+        temperature: 0.2,
+        max_tokens: 450,
+        messages: [
+          {
+            role: 'system',
+            content:
+              'Eres Asistente Nutri de Recupera, asistente educativo de nutrición bariátrica en Perú. Responde en español claro y breve, priorizando preparaciones limeñas seguras. Usa exclusivamente el contexto clínico proporcionado. Nunca prescribas fármacos, modifiques dosis ni sustituyas al equipo médico. Recuerda siempre porciones pequeñas, masticación lenta y separar líquidos 30 minutos de las comidas. Cita las fuentes como [1], [2].',
+          },
+          {
+            role: 'user',
+            content: `PERFIL CLÍNICO:\n${patientSummary}\n\nCONTEXTO CLÍNICO:\n${context || 'No hay fragmentos disponibles.'}\n\nCONSULTA:\n${message}`,
+          },
+        ],
+      },
+    )
+
+    if (completion.status < 200 || completion.status >= 300) {
       return Response.json({
-        answer: buildGroundedPreviewFallback(message, ranked),
-        retrievalMode: 'lexical-sandbox-fallback',
-        llmMode: 'sandbox-egress-fallback',
-        sandboxPostBlocked: true,
-        openaiKeyVerified: true,
-        sources: uniqueSources,
+        answer: buildLocalRagAnswer(message, ranked, maxMealVolumeMl),
+        llmMode: 'local-rag-fallback',
+        retrievalMode: 'lexical',
+        providerNotice: `${llmProvider.label} devolvió HTTP ${completion.status}; se usó respaldo RAG local.`,
+        sources: topSources,
       })
     }
 
-    const providerCode = errPayload?.error?.code ?? errPayload?.error?.type ?? `http_${completion.status}`
-    const friendlyError =
-      providerCode === 'insufficient_quota'
-        ? 'La cuenta de OpenAI asociada a APP_OPENAI_API_KEY no tiene saldo o cuota disponible (insufficient_quota).'
-        : providerCode === 'invalid_api_key'
-          ? 'La clave configurada en APP_OPENAI_API_KEY fue rechazada por OpenAI (invalid_api_key).'
-          : providerCode === 'model_not_found'
-            ? 'El proyecto de OpenAI no tiene acceso habilitado al modelo solicitado (model_not_found).'
-            : `OpenAI rechazó la solicitud (${providerCode}).`
+    const result = JSON.parse(completion.body) as {
+      choices?: Array<{ message?: { content?: string } }>
+    }
+    const answer = result.choices?.[0]?.message?.content?.trim()
 
-    return Response.json(
-      {
-        error: friendlyError,
-        providerStatus: completion.status,
-        providerCode,
-      },
-      { status: 502 },
-    )
+    if (!answer) {
+      return Response.json({
+        answer: buildLocalRagAnswer(message, ranked, maxMealVolumeMl),
+        llmMode: 'local-rag-fallback',
+        retrievalMode: 'lexical',
+        providerNotice: `${llmProvider.label} devolvió una respuesta vacía; se usó respaldo RAG local.`,
+        sources: topSources,
+      })
+    }
+
+    return Response.json({
+      answer,
+      llmMode: llmProvider.mode,
+      model: llmProvider.model,
+      retrievalMode: 'lexical',
+      sources: topSources,
+    })
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : 'error desconocido'
+    return Response.json({
+      answer: buildLocalRagAnswer(message, ranked, maxMealVolumeMl),
+      llmMode: 'local-rag-fallback',
+      retrievalMode: 'lexical',
+      providerNotice: `No se pudo conectar con ${llmProvider.label} (${reason}); se usó respaldo RAG local.`,
+      sources: topSources,
+    })
   }
-  const result = (await completion.json()) as { choices?: Array<{ message?: { content?: string } }> }
-  const answer = result.choices?.[0]?.message?.content
-  if (!answer) return Response.json({ error: 'No se recibió una respuesta.' }, { status: 502 })
-
-  return Response.json({
-    answer,
-    llmMode: 'openai-gpt-4o-mini',
-    openaiKeyVerified: true,
-    retrievalMode: queryVector && usedVectorCount > 0 ? 'vector' : 'lexical',
-    sources: Array.from(new Set(ranked.map((chunk) => chunk.source))),
-  })
 }

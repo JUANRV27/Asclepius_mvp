@@ -9,7 +9,7 @@ type RawChunk = {
 }
 
 const populateChunkEmbeddings: CollectionBeforeChangeHook = async ({ data }) => {
-  const apiKey = process.env.APP_OPENAI_API_KEY
+  const apiKey = process.env.OPENAI_API_KEY || process.env.APP_OPENAI_API_KEY
   const chunks = Array.isArray(data?.chunks) ? (data.chunks as RawChunk[]) : null
   if (!apiKey || !chunks || chunks.length === 0) return data
 
@@ -110,5 +110,5 @@ export const KnowledgeSources: CollectionConfig = {
     },
   ],
   timestamps: true,
-  versions: true,
+  versions: false,
 }

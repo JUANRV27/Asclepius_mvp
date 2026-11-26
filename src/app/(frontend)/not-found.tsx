@@ -1,24 +1,23 @@
-import Link from "next/link"
+import Link from 'next/link'
 
-/**
- * Custom not-found page for the frontend.
- * This renders when `notFound()` is called from any page in the (frontend) route group.
- *
- * Customize this component to match your app's design and provide helpful navigation.
- */
 export default function NotFound() {
   return (
-    <main className="mx-auto flex min-h-[50vh] max-w-2xl flex-col items-center justify-center px-8 py-16 text-center">
-      <h1 className="text-3xl font-semibold tracking-tight">Page Not Found</h1>
-      <p className="mt-4 text-zinc-600">
-        The page you&apos;re looking for doesn&apos;t exist or has been moved.
-      </p>
-      <Link
-        className="mt-6 font-medium text-blue-600 underline-offset-4 hover:underline"
-        href="/"
-      >
-        &larr; Back to Home
-      </Link>
+    <main className="grid min-h-screen place-items-center bg-[#e9efed] px-6 text-[#172926]">
+      <div className="w-full max-w-[420px] rounded-[28px] bg-white p-8 text-center shadow-[0_20px_60px_rgba(23,63,57,0.12)]">
+        <span className="inline-block rounded-full bg-[#d7f06c] px-3 py-1 text-xs font-bold text-[#173f39]">
+          404
+        </span>
+        <h1 className="mt-4 text-2xl font-semibold tracking-tight">Página no encontrada</h1>
+        <p className="mt-2 text-sm leading-relaxed text-[#6b7a76]">
+          La ruta que buscas no existe o fue movida dentro de Recupera.
+        </p>
+        <Link
+          className="mt-6 inline-block rounded-xl bg-[#173f39] px-5 py-3 text-xs font-semibold text-white"
+          href="/"
+        >
+          Volver al inicio
+        </Link>
+      </div>
     </main>
   )
 }

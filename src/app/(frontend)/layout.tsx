@@ -25,6 +25,12 @@ export const metadata: Metadata = {
   ),
   title,
   description,
+  applicationName: "Recupera",
+  appleWebApp: {
+    capable: true,
+    statusBarStyle: "black-translucent",
+    title: "Recupera",
+  },
   robots:
     makeSiteSettings.robots?.index === false
       ? { follow: false, index: false }
@@ -41,6 +47,10 @@ export const metadata: Metadata = {
         images: [socialImage],
       }
     : undefined,
+}
+
+export const viewport = {
+  themeColor: "#173f39",
 }
 
 export default function RootLayout({

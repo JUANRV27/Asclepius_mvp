@@ -17,23 +17,49 @@ export async function loginAction(_: AuthState, formData: FormData): Promise<Aut
 
   if (!email || !password) return { error: 'Completa tu correo y contraseña.' }
 
+  let role: string | undefined
   try {
-    await loginAppUser(email, password)
+    const user = await loginAppUser(email, password)
+    role = (user as { role?: string } | null)?.role
   } catch {
     return { error: 'Correo o contraseña incorrectos.' }
   }
 
-  redirect('/')
+  redirect(role === 'professional' ? '/profesional' : '/')
 }
 
 export async function registerAction(_: AuthState, formData: FormData): Promise<AuthState> {
   const fullName = text(formData.get('fullName'))
   const email = text(formData.get('email')).toLowerCase()
   const password = text(formData.get('password'))
+  const surgeryDateRaw = text(formData.get('surgeryDate'))
+  const surgeryTechniqueRaw = text(formData.get('surgeryTechnique'))
+  const initialWeightRaw = text(formData.get('initialWeightKg'))
 
   if (fullName.length < 3) return { error: 'Ingresa tu nombre completo.' }
   if (!email.includes('@')) return { error: 'Ingresa un correo válido.' }
   if (password.length < 8) return { error: 'La contraseña debe tener al menos 8 caracteres.' }
+
+  let surgeryDate: string | undefined
+  if (surgeryDateRaw) {
+    const parsed = new Date(`${surgeryDateRaw}T12:00:00Z`)
+    if (!Number.isNaN(parsed.getTime())) {
+      surgeryDate = parsed.toISOString()
+    }
+  }
+
+  const surgeryTechnique =
+    surgeryTechniqueRaw === 'roux-en-y' || surgeryTechniqueRaw === 'gastric-sleeve'
+      ? surgeryTechniqueRaw
+      : undefined
+
+  let initialWeightKg: number | undefined
+  if (initialWeightRaw) {
+    const parsedWeight = Number(initialWeightRaw)
+    if (Number.isFinite(parsedWeight) && parsedWeight >= 30 && parsedWeight <= 400) {
+      initialWeightKg = parsedWeight
+    }
+  }
 
   try {
     const payload = await getPayload({ config })
@@ -41,7 +67,15 @@ export async function registerAction(_: AuthState, formData: FormData): Promise<
       collection: 'users',
       overrideAccess: false,
       draft: false,
-      data: { fullName, email, password, role: 'patient' },
+      data: {
+        fullName,
+        email,
+        password,
+        role: 'patient',
+        ...(surgeryDate ? { surgeryDate } : {}),
+        ...(surgeryTechnique ? { surgeryTechnique } : {}),
+        ...(initialWeightKg !== undefined ? { initialWeightKg } : {}),
+      },
     })
     await loginAppUser(email, password)
   } catch {

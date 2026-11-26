@@ -1,7 +1,7 @@
 import 'server-only'
 
 import config from '@payload-config'
-import { cookies } from 'next/headers'
+import { cookies, headers } from 'next/headers'
 import { getPayload, JWTAuthentication, type Payload } from 'payload'
 
 const COOKIE_NAME = 'app-session'
@@ -18,7 +18,18 @@ function ensureLocalJWTStrategy(payload: Payload) {
 export function createAppAuth(appUserCollection: 'users') {
   return {
     async getCurrentUser() {
-      const token = (await cookies()).get(COOKIE_NAME)?.value
+      const requestHeaders = await headers()
+      const authHeader = requestHeaders.get('authorization') ?? ''
+      let token = ''
+      if (authHeader.startsWith('Bearer ')) {
+        token = authHeader.slice(7).trim()
+      } else if (authHeader.startsWith('JWT ')) {
+        token = authHeader.slice(4).trim()
+      }
+
+      if (!token) {
+        token = (await cookies()).get(COOKIE_NAME)?.value ?? ''
+      }
       if (!token) return null
 
       const payload = await getPayload({ config })
@@ -48,7 +59,9 @@ export function createAppAuth(appUserCollection: 'users') {
       ;(await cookies()).set(COOKIE_NAME, result.token, {
         httpOnly: true,
         sameSite: 'lax',
-        secure: process.env.NODE_ENV === 'production',
+        secure:
+          process.env.NODE_ENV === 'production' &&
+          (process.env.NEXT_PUBLIC_SITE_URL?.startsWith('https://') ?? false),
         maxAge: 60 * 60 * 24 * 7,
         path: '/',
       })

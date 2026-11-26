@@ -44,5 +44,5 @@ export const Prescriptions: CollectionConfig = {
     { name: 'instructions', label: 'Indicaciones personalizadas', type: 'textarea' },
   ],
   timestamps: true,
-  versions: true,
+  versions: false,
 }

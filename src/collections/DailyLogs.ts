@@ -29,7 +29,11 @@ export const DailyLogs: CollectionConfig = {
       hooks: {
         beforeChange: [
           ({ req, operation, value }) =>
-            operation === 'create' && req.user?.collection === 'users' ? req.user.id : value,
+            operation === 'create' &&
+            req.user?.collection === 'users' &&
+            (req.user as { role?: string }).role !== 'professional'
+              ? req.user.id
+              : value,
         ],
       },
       access: {
@@ -43,6 +47,22 @@ export const DailyLogs: CollectionConfig = {
       type: 'date',
       required: true,
       index: true,
+    },
+    {
+      name: 'dateKey',
+      label: 'Clave de fecha (YYYY-MM-DD)',
+      type: 'text',
+      index: true,
+      admin: {
+        position: 'sidebar',
+      },
+    },
+    {
+      name: 'weightKg',
+      label: 'Peso registrado (kg)',
+      type: 'number',
+      min: 30,
+      max: 400,
     },
     {
       name: 'meals',

@@ -1,4 +1,4 @@
-import type { CollectionConfig } from 'payload'
+import type { CollectionConfig, Where } from 'payload'
 import { isCMSAdmin, ownProfileOrCMSAdmin } from '@/access/appAccess'
 
 export const Users: CollectionConfig = {
@@ -17,8 +17,19 @@ export const Users: CollectionConfig = {
     read: ({ req, id }) => {
       if (req.user?.collection === 'admins') return true
       if (req.user?.collection !== 'users') return false
-      if (id) return String(req.user.id) === String(id)
-      return { id: { equals: req.user.id } }
+      const currentUser = req.user as { id: string | number; role?: string }
+      if (currentUser.role === 'professional') {
+        if (id && String(currentUser.id) === String(id)) return true
+        const scope: Where = {
+          or: [
+            { id: { equals: currentUser.id } },
+            { assignedProfessional: { equals: currentUser.id } },
+          ],
+        }
+        return scope
+      }
+      if (id) return String(currentUser.id) === String(id)
+      return { id: { equals: currentUser.id } }
     },
     update: ownProfileOrCMSAdmin,
     delete: isCMSAdmin,
@@ -93,8 +104,14 @@ export const Users: CollectionConfig = {
         role: { equals: 'professional' },
       },
       access: {
-        create: ({ req }) => req.user?.collection === 'admins',
-        update: ({ req }) => req.user?.collection === 'admins',
+        create: ({ req }) =>
+          req.user?.collection === 'admins' ||
+          (req.user?.collection === 'users' &&
+            (req.user as { role?: string }).role === 'professional'),
+        update: ({ req }) =>
+          req.user?.collection === 'admins' ||
+          (req.user?.collection === 'users' &&
+            (req.user as { role?: string }).role === 'professional'),
       },
       admin: {
         condition: (_, siblingData) => siblingData.role === 'patient',
