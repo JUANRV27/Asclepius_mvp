@@ -9,6 +9,7 @@ build/
 data/
 *.db
 *.db-*
+*.tar.gz
 media/
 next-env.d.ts
 *.tsbuildinfo
