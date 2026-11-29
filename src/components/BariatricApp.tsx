@@ -2,12 +2,15 @@
 
 import {
   AlertTriangle,
+  Award,
   Bell,
   Bot,
   CalendarDays,
   Check,
   CircleAlert,
   Droplets,
+  Flame,
+  Footprints,
   Home,
   LockKeyhole,
   LogIn,
@@ -15,6 +18,7 @@ import {
   NotebookPen,
   Pill,
   Plus,
+  Ruler,
   Scale,
   Send,
   ShieldCheck,
@@ -30,8 +34,9 @@ import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { useCallback, useEffect, useState, type FormEvent } from 'react'
 import MarkdownMessage from './MarkdownMessage'
+import MascotCompanion from './MascotCompanion'
 
-type TabKey = 'Inicio' | 'Bitácora' | 'Asistente' | 'Perfil'
+type TabKey = 'Inicio' | 'Bitácora' | 'Ejercicio' | 'Asistente' | 'Perfil'
 type SheetKind = 'Alimentos' | 'Agua' | 'Suplementos' | 'Síntomas' | null
 
 type PrescriptionSummary = {
@@ -54,10 +59,12 @@ type SessionInfo = {
     surgeryDate: string | null
     surgeryTechnique: 'roux-en-y' | 'gastric-sleeve' | null
     initialWeightKg: number | null
+    heightCm: number | null
   } | null
   daysSinceSurgery: number | null
   monthsSinceSurgery: number
   weekNumber: number | null
+  exerciseUnlocked: boolean
   phaseTitle: string
   phaseDescription: string
   daysRemainingForAssistant: number
@@ -81,6 +88,8 @@ type DailyLogEntry = {
   weightKg: number | null
   waterMl: number
   proteinGrams: number
+  exerciseCompleted?: boolean
+  exerciseMinutes?: number
   supplements: string[]
   meals: MealEntry[]
   symptoms: {
@@ -100,6 +109,43 @@ type ClinicalAlert = {
   detail: string
 }
 
+type ExerciseBadge = {
+  id: string
+  title: string
+  subtitle: string
+  requirementDays: number
+  unlocked: boolean
+}
+
+type ExerciseStats = {
+  exerciseUnlocked: boolean
+  completedToday: boolean
+  todayMinutes: number
+  currentStreak: number
+  bestStreak: number
+  totalCompletedDays: number
+  completedDateKeys: string[]
+  badges: ExerciseBadge[]
+}
+
+type MascotState = {
+  mood: 'celebrating' | 'happy' | 'encouraging' | 'resting'
+  title: string
+  message: string
+  goalsCompleted: number
+  goalsTotal: number
+}
+
+type BmiSummary = {
+  heightCm: number | null
+  initialWeightKg: number | null
+  latestWeightKg: number | null
+  initialBmi: number | null
+  currentBmi: number | null
+  category: { label: string; tone: 'info' | 'ok' | 'warn' | 'alert' } | null
+  history: Array<{ dateKey: string; weightKg: number; bmi: number }>
+}
+
 type DailyLogsResponse = {
   todayKey: string
   todayLog: DailyLogEntry | null
@@ -110,6 +156,9 @@ type DailyLogsResponse = {
     maxMealVolumeMl: number
   }
   alerts: ClinicalAlert[]
+  exerciseStats: ExerciseStats
+  mascot: MascotState
+  bmi: BmiSummary
 }
 
 type ChatMessage = {
@@ -249,12 +298,156 @@ function WeightTrendChart({
       </svg>
 
       <div className="mt-1 flex justify-between text-[10px] text-[#7a8784]">
-        {coords.map((c) => (
+        {coords.slice(-5).map((c) => (
           <span key={c.label}>
             {c.label} ({c.weight})
           </span>
         ))}
       </div>
+    </div>
+  )
+}
+
+function BmiTrendCard({
+  bmi,
+  quickHeightInput,
+  onQuickHeightChange,
+  onQuickHeightSubmit,
+  savingQuickHeight,
+}: {
+  bmi: BmiSummary | null | undefined
+  quickHeightInput: string
+  onQuickHeightChange: (val: string) => void
+  onQuickHeightSubmit: (e: FormEvent<HTMLFormElement>) => void
+  savingQuickHeight: boolean
+}) {
+  if (!bmi || bmi.heightCm === null) {
+    return (
+      <div className="rounded-[24px] border border-[#dfe6e3] bg-white p-5 shadow-[0_6px_24px_rgba(23,63,57,0.04)]">
+        <div className="flex items-center gap-2 text-[11px] font-bold uppercase tracking-[0.12em] text-[#6a7b77]">
+          <Ruler size={14} className="text-[#1b6759]" />
+          Índice de Masa Corporal (IMC)
+        </div>
+        <p className="mt-2 text-xs leading-relaxed text-[#6f7e7a]">
+          Ingresa tu altura en centímetros para calcular tu IMC actual y ver tu gráfico histórico.
+        </p>
+        <form onSubmit={onQuickHeightSubmit} className="mt-3 flex items-center gap-2">
+          <input
+            type="number"
+            min={100}
+            max={250}
+            required
+            value={quickHeightInput}
+            onChange={(e) => onQuickHeightChange(e.target.value)}
+            placeholder="Altura (cm) ej. 165"
+            className="flex-1 rounded-xl border border-[#dde5e2] bg-[#f8faf9] px-3 py-2 text-xs outline-none focus:border-[#2c7467]"
+          />
+          <button
+            type="submit"
+            disabled={savingQuickHeight}
+            className="rounded-xl bg-[#173f39] px-3.5 py-2 text-xs font-semibold text-white disabled:opacity-60"
+          >
+            {savingQuickHeight ? 'Guardando…' : 'Calcular IMC'}
+          </button>
+        </form>
+      </div>
+    )
+  }
+
+  const points = bmi.history
+  const toneStyles =
+    bmi.category?.tone === 'ok'
+      ? 'bg-[#e7f5ee] text-[#146c5a]'
+      : bmi.category?.tone === 'warn'
+        ? 'bg-[#fff3df] text-[#9b531b]'
+        : bmi.category?.tone === 'alert'
+          ? 'bg-[#fff0ed] text-[#a84638]'
+          : 'bg-[#e7f2f7] text-[#27677f]'
+
+  const values = points.map((p) => p.bmi)
+  const minBmi = values.length > 0 ? Math.min(...values) - 1 : 18
+  const maxBmi = values.length > 0 ? Math.max(...values) + 1 : 35
+  const span = Math.max(1, maxBmi - minBmi)
+  const width = 320
+  const height = 96
+  const padX = 16
+  const padY = 14
+
+  const coords = points.map((p, idx) => {
+    const x =
+      points.length === 1
+        ? width / 2
+        : padX + (idx / (points.length - 1)) * (width - padX * 2)
+    const y = padY + ((maxBmi - p.bmi) / span) * (height - padY * 2)
+    return { ...p, label: p.dateKey.slice(5), x, y }
+  })
+  const polylinePoints = coords.map((c) => `${c.x},${c.y}`).join(' ')
+
+  return (
+    <div className="rounded-[24px] border border-[#dfe6e3] bg-white p-5 shadow-[0_6px_24px_rgba(23,63,57,0.04)]">
+      <div className="flex items-start justify-between gap-2">
+        <div>
+          <div className="flex items-center gap-2 text-[11px] font-bold uppercase tracking-[0.12em] text-[#6a7b77]">
+            <Ruler size={14} className="text-[#27677f]" />
+            Índice de Masa Corporal (IMC)
+          </div>
+          <div className="mt-1.5 flex flex-wrap items-baseline gap-2">
+            <span className="text-2xl font-semibold tracking-tight text-[#172926]">
+              {bmi.currentBmi ?? '—'}
+            </span>
+            {bmi.category && (
+              <span className={`rounded-full px-2.5 py-0.5 text-[11px] font-semibold ${toneStyles}`}>
+                {bmi.category.label}
+              </span>
+            )}
+          </div>
+        </div>
+        <div className="text-right text-[11px] text-[#6f7e7a]">
+          <p>Altura: {bmi.heightCm} cm</p>
+          {bmi.initialBmi !== null && <p>IMC inicial: {bmi.initialBmi}</p>}
+        </div>
+      </div>
+
+      {coords.length > 0 ? (
+        <>
+          <svg
+            viewBox={`0 0 ${width} ${height}`}
+            className="mt-3 h-24 w-full overflow-visible"
+            aria-label="Histórico de IMC"
+          >
+            <polyline
+              fill="none"
+              stroke="#27677f"
+              strokeWidth="2.5"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              points={polylinePoints}
+            />
+            {coords.map((c) => (
+              <circle
+                key={c.dateKey}
+                cx={c.x}
+                cy={c.y}
+                r="4"
+                fill="#d7f06c"
+                stroke="#27677f"
+                strokeWidth="2"
+              />
+            ))}
+          </svg>
+          <div className="mt-1 flex justify-between text-[10px] text-[#7a8784]">
+            {coords.slice(-5).map((c) => (
+              <span key={c.dateKey}>
+                {c.label} ({c.bmi})
+              </span>
+            ))}
+          </div>
+        </>
+      ) : (
+        <p className="mt-3 text-xs text-[#6f7e7a]">
+          Registra tu peso en &ldquo;Síntomas y peso&rdquo; para ver la curva histórica de IMC.
+        </p>
+      )}
     </div>
   )
 }
@@ -297,6 +490,10 @@ export default function BariatricApp() {
   const [profileSurgeryDate, setProfileSurgeryDate] = useState('')
   const [profileTechnique, setProfileTechnique] = useState('')
   const [profileInitialWeight, setProfileInitialWeight] = useState('')
+  const [profileHeightCm, setProfileHeightCm] = useState('')
+  const [quickHeightInput, setQuickHeightInput] = useState('')
+  const [savingQuickHeight, setSavingQuickHeight] = useState(false)
+  const [exerciseMinutesInput, setExerciseMinutesInput] = useState('20')
   const [savingProfile, setSavingProfile] = useState(false)
   const [profileMessage, setProfileMessage] = useState<{ type: 'ok' | 'err'; text: string } | null>(
     null,
@@ -328,6 +525,12 @@ export default function BariatricApp() {
             ? String(sessionJson.user.initialWeightKg)
             : '',
         )
+        setProfileHeightCm(
+          sessionJson.user.heightCm !== null ? String(sessionJson.user.heightCm) : '',
+        )
+        if (sessionJson.user.heightCm !== null) {
+          setQuickHeightInput(String(sessionJson.user.heightCm))
+        }
 
         const [logsRes, assistantRes] = await Promise.all([
           fetch('/api/daily-logs', { cache: 'no-store' }),
@@ -469,6 +672,34 @@ export default function BariatricApp() {
     )
   }
 
+  const handleToggleExercise = async (completed?: boolean) => {
+    const mins = Number(exerciseMinutesInput)
+    await submitDailyLogAction({
+      action: 'toggle-exercise',
+      completed,
+      minutes: Number.isFinite(mins) && mins > 0 ? mins : 20,
+    })
+  }
+
+  const handleQuickHeightSave = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault()
+    const parsed = Number(quickHeightInput)
+    if (!Number.isFinite(parsed) || parsed < 100 || parsed > 250) return
+    setSavingQuickHeight(true)
+    try {
+      const response = await fetch('/api/profile', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ heightCm: Math.round(parsed) }),
+      })
+      if (response.ok) {
+        await loadAppData()
+      }
+    } finally {
+      setSavingQuickHeight(false)
+    }
+  }
+
   const handleProfileSave = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
     setSavingProfile(true)
@@ -482,6 +713,7 @@ export default function BariatricApp() {
           surgeryDate: profileSurgeryDate || null,
           surgeryTechnique: profileTechnique || null,
           initialWeightKg: profileInitialWeight ? Number(profileInitialWeight) : null,
+          heightCm: profileHeightCm ? Number(profileHeightCm) : null,
         }),
       })
       const data = (await response.json()) as { error?: string }
@@ -608,6 +840,7 @@ export default function BariatricApp() {
       phaseDescription: '',
       daysRemainingForAssistant: 153,
       assistantUnlocked: false,
+      exerciseUnlocked: false,
       assignedProfessionalName: null,
       prescription: null,
     })
@@ -679,6 +912,7 @@ export default function BariatricApp() {
   const navItems = [
     { label: 'Inicio' as const, icon: Home },
     { label: 'Bitácora' as const, icon: NotebookPen },
+    { label: 'Ejercicio' as const, icon: Footprints },
     { label: 'Asistente' as const, icon: Bot },
     { label: 'Perfil' as const, icon: UserRound },
   ]
@@ -880,6 +1114,11 @@ export default function BariatricApp() {
                     Recuerda registrar tus suplementos diarios (calcio separado 2 h del hierro).
                   </li>
                 )}
+                {session?.exerciseUnlocked && !logsData?.exerciseStats?.completedToday && (
+                  <li className="rounded-xl bg-[#eef7f4] px-3 py-2 text-[#173f39]">
+                    Día {session.daysSinceSurgery} post-op: recuerda realizar tu caminata de 20 min hoy.
+                  </li>
+                )}
                 {alerts.length === 0 && waterActual >= targets.dailyWaterMl && supplementsCount >= 3 && (
                   <li className="rounded-xl bg-[#e7f5ee] px-3 py-2 text-[#146c5a]">
                     ¡Excelente adherencia hoy! No tienes alertas clínicas activas.
@@ -927,6 +1166,50 @@ export default function BariatricApp() {
                 <div className="grid gap-6 lg:grid-cols-[1.2fr_1fr]">
                   {/* Left Column */}
                   <div className="space-y-6">
+                    {logsData?.mascot && (
+                      <MascotCompanion
+                        mood={logsData.mascot.mood}
+                        title={logsData.mascot.title}
+                        message={logsData.mascot.message}
+                        proteinDone={proteinActual >= targets.dailyProteinGrams}
+                        waterDone={waterActual >= targets.dailyWaterMl}
+                        exerciseUnlocked={Boolean(session?.exerciseUnlocked)}
+                        exerciseDone={Boolean(logsData.exerciseStats?.completedToday)}
+                      />
+                    )}
+
+                    {session?.exerciseUnlocked && (
+                      <div className="flex flex-wrap items-center justify-between gap-3 rounded-[22px] border border-[#cfe3db] bg-[#eef7f4] px-4 py-3.5 text-xs">
+                        <div className="flex items-center gap-3">
+                          <div className="grid size-9 shrink-0 place-items-center rounded-xl bg-[#173f39] text-[#d7f06c]">
+                            <Footprints size={17} />
+                          </div>
+                          <div>
+                            <p className="font-semibold text-[#173f39]">
+                              {logsData?.exerciseStats?.completedToday
+                                ? `¡Caminata completada hoy (${logsData.exerciseStats.todayMinutes} min)!`
+                                : 'Recordatorio: 20 min de caminata hoy'}
+                            </p>
+                            <p className="text-[11px] text-[#45675f]">
+                              Racha actual: {logsData?.exerciseStats?.currentStreak ?? 0} día(s)
+                            </p>
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          disabled={savingLog}
+                          onClick={() => void handleToggleExercise()}
+                          className={`rounded-xl px-3.5 py-2 text-xs font-semibold transition ${
+                            logsData?.exerciseStats?.completedToday
+                              ? 'border border-[#173f39]/25 bg-white text-[#173f39]'
+                              : 'bg-[#173f39] text-white'
+                          }`}
+                        >
+                          {logsData?.exerciseStats?.completedToday ? 'Desmarcar' : 'Completar 20 min'}
+                        </button>
+                      </div>
+                    )}
+
                     <div className="rounded-[28px] bg-white p-5 shadow-[0_12px_40px_rgba(27,63,57,0.08)] sm:p-6">
                       <div className="flex items-start justify-between gap-3">
                         <div>
@@ -1058,6 +1341,14 @@ export default function BariatricApp() {
                         </ul>
                       </div>
                     )}
+
+                    <BmiTrendCard
+                      bmi={logsData?.bmi}
+                      quickHeightInput={quickHeightInput}
+                      onQuickHeightChange={setQuickHeightInput}
+                      onQuickHeightSubmit={handleQuickHeightSave}
+                      savingQuickHeight={savingQuickHeight}
+                    />
 
                     <WeightTrendChart
                       initialWeightKg={session?.user?.initialWeightKg ?? null}
@@ -1282,6 +1573,177 @@ export default function BariatricApp() {
             </div>
           )}
 
+          {activeTab === 'Ejercicio' && (
+            <div className="mt-5 grid gap-6 lg:mt-0 lg:grid-cols-[1.15fr_1fr]">
+              <div className="space-y-6">
+                <div className="rounded-[28px] bg-white p-5 shadow-[0_12px_40px_rgba(27,63,57,0.08)] sm:p-6">
+                  <div className="flex items-start justify-between gap-3">
+                    <div>
+                      <p className="text-[11px] font-bold uppercase tracking-[0.14em] text-[#6a7b77]">
+                        Actividad física postoperatoria
+                      </p>
+                      <h2 className="mt-1 text-xl font-semibold">Caminata diaria (20 min)</h2>
+                    </div>
+                    <div className="grid size-11 place-items-center rounded-2xl bg-[#e7f5ee] text-[#146c5a]">
+                      <Footprints size={20} />
+                    </div>
+                  </div>
+
+                  {!isAuthenticated ? (
+                    <div className="mt-4 rounded-2xl bg-[#f3f7f5] p-4">
+                      <p className="text-xs font-semibold">Inicia sesión para registrar tus caminatas</p>
+                      <Link
+                        href="/login"
+                        className="mt-3 inline-flex items-center gap-2 rounded-xl bg-[#173f39] px-4 py-2 text-xs font-semibold text-white"
+                      >
+                        <LogIn size={14} />
+                        Iniciar sesión
+                      </Link>
+                    </div>
+                  ) : !session?.exerciseUnlocked ? (
+                    <div className="mt-4 rounded-2xl bg-[#fff7e8] p-4 text-xs text-[#76532d]">
+                      <p className="font-semibold">Disponible a partir del día 8 postoperatorio</p>
+                      <p className="mt-1 leading-relaxed">
+                        {session?.daysSinceSurgery !== null && session?.daysSinceSurgery !== undefined
+                          ? `Estás en el día ${session.daysSinceSurgery}. Te faltan ${Math.max(1, 8 - session.daysSinceSurgery)} día(s) para iniciar tu rutina de 20 min de caminata diaria.`
+                          : 'Configura tu fecha de cirugía en tu Perfil para habilitar el seguimiento de ejercicio.'}
+                      </p>
+                    </div>
+                  ) : (
+                    <div className="mt-4 space-y-4">
+                      <div className="rounded-2xl border border-[#cfe3db] bg-[#f4faf7] p-4 text-xs text-[#173f39]">
+                        Meta diaria desde el día 8: realiza al menos <strong>20 minutos</strong> de caminata suave continua.
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-2.5">
+                        <label className="flex items-center gap-2 rounded-xl border border-[#dde5e2] bg-[#f8faf9] px-3 py-2 text-xs">
+                          <span className="font-semibold text-[#55635f]">Minutos:</span>
+                          <input
+                            type="number"
+                            min={5}
+                            max={180}
+                            value={exerciseMinutesInput}
+                            onChange={(e) => setExerciseMinutesInput(e.target.value)}
+                            className="w-16 bg-transparent font-semibold text-[#173f39] outline-none"
+                          />
+                        </label>
+                        <button
+                          type="button"
+                          disabled={savingLog}
+                          onClick={() =>
+                            void handleToggleExercise(!logsData?.exerciseStats?.completedToday)
+                          }
+                          className={`flex-1 rounded-xl px-4 py-2.5 text-xs font-semibold transition disabled:opacity-60 ${
+                            logsData?.exerciseStats?.completedToday
+                              ? 'border border-[#1b6759] bg-[#e7f5ee] text-[#146c5a]'
+                              : 'bg-[#173f39] text-white'
+                          }`}
+                        >
+                          {logsData?.exerciseStats?.completedToday
+                            ? `✓ Completado hoy (${logsData.exerciseStats.todayMinutes} min) · Toca para desmarcar`
+                            : 'Registrar caminata de hoy'}
+                        </button>
+                      </div>
+
+                      {/* Mini Calendario 28 días */}
+                      <div>
+                        <div className="mb-2 flex items-center justify-between text-xs">
+                          <span className="font-semibold text-[#172926]">
+                            Mini calendario (últimos 28 días)
+                          </span>
+                          <span className="text-[11px] text-[#6f7e7a]">
+                            {logsData?.exerciseStats?.totalCompletedDays ?? 0} días completados
+                          </span>
+                        </div>
+                        <div className="grid grid-cols-7 gap-2">
+                          {Array.from({ length: 28 }, (_, idx) => {
+                            const offset = 27 - idx
+                            const baseKey = logsData?.todayKey ?? new Date().toISOString().slice(0, 10)
+                            const [y, m, d] = baseKey.split('-').map(Number)
+                            const cellDate = new Date(Date.UTC(y, m - 1, d - offset, 12, 0, 0))
+                            const cellKey = cellDate.toISOString().slice(0, 10)
+                            const dayNum = cellDate.getUTCDate()
+                            const done = logsData?.exerciseStats?.completedDateKeys.includes(cellKey)
+                            const isToday = cellKey === baseKey
+                            return (
+                              <div
+                                key={cellKey}
+                                title={`${cellKey}${done ? ' · Caminata completada' : ''}`}
+                                className={`flex aspect-square flex-col items-center justify-center rounded-xl border text-[11px] font-semibold transition ${
+                                  done
+                                    ? 'border-[#1b6759] bg-[#1b6759] text-[#d7f06c]'
+                                    : isToday
+                                      ? 'border-[#173f39] bg-[#eef4f1] text-[#173f39]'
+                                      : 'border-[#e6ece9] bg-[#fafcfb] text-[#8a9693]'
+                                }`}
+                              >
+                                <span>{dayNum}</span>
+                                {done && <Check size={10} strokeWidth={3} />}
+                              </div>
+                            )
+                          })}
+                        </div>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              <div className="space-y-6">
+                <div className="rounded-[28px] bg-[#173f39] p-5 text-white sm:p-6">
+                  <div className="flex items-center justify-between">
+                    <div>
+                      <p className="text-[10px] font-bold uppercase tracking-[0.16em] text-[#b7cbc5]">
+                        Constancia y rachas
+                      </p>
+                      <h3 className="mt-1 text-2xl font-semibold">
+                        {logsData?.exerciseStats?.currentStreak ?? 0} días seguidos
+                      </h3>
+                    </div>
+                    <div className="grid size-12 place-items-center rounded-2xl bg-[#d7f06c] text-[#173f39]">
+                      <Flame size={24} />
+                    </div>
+                  </div>
+                  <p className="mt-2 text-xs text-[#c4d6d1]">
+                    Mejor racha alcanzada: <strong>{logsData?.exerciseStats?.bestStreak ?? 0} días</strong>
+                  </p>
+                </div>
+
+                <div className="rounded-[28px] border border-[#dfe6e3] bg-white p-5 sm:p-6">
+                  <div className="flex items-center gap-2">
+                    <Award size={18} className="text-[#1b6759]" />
+                    <h3 className="text-base font-semibold">Insignias de logro</h3>
+                  </div>
+                  <p className="mt-1 text-xs text-[#6f7e7a]">
+                    Mantén tu racha durante varias semanas seguidas para desbloquear medallas.
+                  </p>
+                  <div className="mt-4 grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                    {(logsData?.exerciseStats?.badges ?? []).map((badge) => (
+                      <div
+                        key={badge.id}
+                        className={`rounded-2xl border p-3.5 text-xs transition ${
+                          badge.unlocked
+                            ? 'border-[#1b6759] bg-[#eef7f4] text-[#173f39]'
+                            : 'border-[#e6ece9] bg-[#f9fbfa] text-[#8a9693]'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between">
+                          <span className="font-semibold">{badge.title}</span>
+                          {badge.unlocked ? (
+                            <Award size={16} className="text-[#1b6759]" />
+                          ) : (
+                            <LockKeyhole size={14} />
+                          )}
+                        </div>
+                        <p className="mt-1 text-[11px]">{badge.subtitle}</p>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
+
           {activeTab === 'Asistente' && (
             <div className="mt-5 lg:mt-0">
               <div className="w-full rounded-[28px] bg-white p-5 shadow-[0_12px_40px_rgba(27,63,57,0.08)] sm:p-6">
@@ -1445,7 +1907,7 @@ export default function BariatricApp() {
                       />
                     </label>
 
-                    <div className="grid grid-cols-2 gap-2.5">
+                    <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
                       <label className="block">
                         <span className="text-[11px] font-semibold text-[#55635f]">
                           Fecha de cirugía
@@ -1469,6 +1931,20 @@ export default function BariatricApp() {
                           value={profileInitialWeight}
                           onChange={(e) => setProfileInitialWeight(e.target.value)}
                           placeholder="Ej. 108"
+                          className="mt-1 w-full rounded-xl border border-[#dde5e2] bg-[#f8faf9] px-3 py-2.5 text-xs outline-none focus:border-[#2c7467]"
+                        />
+                      </label>
+                      <label className="block">
+                        <span className="text-[11px] font-semibold text-[#55635f]">
+                          Altura (cm)
+                        </span>
+                        <input
+                          type="number"
+                          min={100}
+                          max={250}
+                          value={profileHeightCm}
+                          onChange={(e) => setProfileHeightCm(e.target.value)}
+                          placeholder="Ej. 165"
                           className="mt-1 w-full rounded-xl border border-[#dde5e2] bg-[#f8faf9] px-3 py-2.5 text-xs outline-none focus:border-[#2c7467]"
                         />
                       </label>

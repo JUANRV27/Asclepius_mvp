@@ -313,6 +313,7 @@ export interface User {
   surgeryDate?: string | null;
   surgeryTechnique?: ('roux-en-y' | 'gastric-sleeve') | null;
   initialWeightKg?: number | null;
+  heightCm?: number | null;
   assignedProfessional?: (number | null) | User;
   createdBy?:
     | ({
@@ -386,6 +387,8 @@ export interface DailyLog {
     | null;
   waterMl?: number | null;
   proteinGrams?: number | null;
+  exerciseCompleted?: boolean | null;
+  exerciseMinutes?: number | null;
   supplements?: ('multivitamínico' | 'calcio' | 'hierro' | 'vitamina-b12' | 'proteína')[] | null;
   symptoms?: {
     nausea?: boolean | null;
@@ -839,6 +842,7 @@ export interface UsersSelect<T extends boolean = true> {
   surgeryDate?: T;
   surgeryTechnique?: T;
   initialWeightKg?: T;
+  heightCm?: T;
   assignedProfessional?: T;
   createdBy?: T;
   updatedBy?: T;
@@ -885,6 +889,8 @@ export interface DailyLogsSelect<T extends boolean = true> {
       };
   waterMl?: T;
   proteinGrams?: T;
+  exerciseCompleted?: T;
+  exerciseMinutes?: T;
   supplements?: T;
   symptoms?:
     | T

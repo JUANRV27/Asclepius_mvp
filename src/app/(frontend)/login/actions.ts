@@ -35,6 +35,7 @@ export async function registerAction(_: AuthState, formData: FormData): Promise<
   const surgeryDateRaw = text(formData.get('surgeryDate'))
   const surgeryTechniqueRaw = text(formData.get('surgeryTechnique'))
   const initialWeightRaw = text(formData.get('initialWeightKg'))
+  const heightRaw = text(formData.get('heightCm'))
 
   if (fullName.length < 3) return { error: 'Ingresa tu nombre completo.' }
   if (!email.includes('@')) return { error: 'Ingresa un correo válido.' }
@@ -61,6 +62,14 @@ export async function registerAction(_: AuthState, formData: FormData): Promise<
     }
   }
 
+  let heightCm: number | undefined
+  if (heightRaw) {
+    const parsedHeight = Number(heightRaw)
+    if (Number.isFinite(parsedHeight) && parsedHeight >= 100 && parsedHeight <= 250) {
+      heightCm = Math.round(parsedHeight)
+    }
+  }
+
   try {
     const payload = await getPayload({ config })
     await payload.create({
@@ -75,6 +84,7 @@ export async function registerAction(_: AuthState, formData: FormData): Promise<
         ...(surgeryDate ? { surgeryDate } : {}),
         ...(surgeryTechnique ? { surgeryTechnique } : {}),
         ...(initialWeightKg !== undefined ? { initialWeightKg } : {}),
+        ...(heightCm !== undefined ? { heightCm } : {}),
       },
     })
     await loginAppUser(email, password)

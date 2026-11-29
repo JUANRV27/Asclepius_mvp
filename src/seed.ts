@@ -41,6 +41,7 @@ async function upsertUser(
     surgeryDate?: string
     surgeryTechnique?: 'roux-en-y' | 'gastric-sleeve'
     initialWeightKg?: number
+    heightCm?: number
     assignedProfessional?: number
   },
 ): Promise<User> {
@@ -63,6 +64,7 @@ async function upsertUser(
         surgeryDate: input.surgeryDate,
         surgeryTechnique: input.surgeryTechnique,
         initialWeightKg: input.initialWeightKg,
+        heightCm: input.heightCm,
         assignedProfessional: input.assignedProfessional,
       },
     })
@@ -117,6 +119,8 @@ async function ensureDailyLog(
     weightKg?: number
     waterMl: number
     proteinGrams: number
+    exerciseCompleted?: boolean
+    exerciseMinutes?: number
     supplements: Array<'multivitamínico' | 'calcio' | 'hierro' | 'vitamina-b12' | 'proteína'>
     meals: Array<{
       type: 'desayuno' | 'media-mañana' | 'almuerzo' | 'media-tarde' | 'cena'
@@ -161,6 +165,8 @@ async function ensureDailyLog(
       weightKg: input.weightKg,
       waterMl: input.waterMl,
       proteinGrams: input.proteinGrams,
+      exerciseCompleted: input.exerciseCompleted ?? false,
+      exerciseMinutes: input.exerciseMinutes ?? 0,
       supplements: input.supplements,
       meals: input.meals,
       symptoms: input.symptoms,
@@ -214,6 +220,7 @@ async function runSeed() {
     surgeryDate: daysAgoDate(47).toISOString(),
     surgeryTechnique: 'gastric-sleeve',
     initialWeightKg: 108,
+    heightCm: 162,
     assignedProfessional: draCampos.id,
   })
 
@@ -225,6 +232,7 @@ async function runSeed() {
     surgeryDate: daysAgoDate(195).toISOString(),
     surgeryTechnique: 'roux-en-y',
     initialWeightKg: 114,
+    heightCm: 165,
     assignedProfessional: draCampos.id,
   })
 
@@ -236,6 +244,7 @@ async function runSeed() {
     surgeryDate: daysAgoDate(28).toISOString(),
     surgeryTechnique: 'roux-en-y',
     initialWeightKg: 122,
+    heightCm: 174,
     assignedProfessional: draCampos.id,
   })
 
@@ -247,6 +256,7 @@ async function runSeed() {
     surgeryDate: daysAgoDate(81).toISOString(),
     surgeryTechnique: 'gastric-sleeve',
     initialWeightKg: 98,
+    heightCm: 160,
     assignedProfessional: draCampos.id,
   })
 
@@ -312,6 +322,8 @@ async function runSeed() {
       weightKg: item.weightKg,
       waterMl: item.waterMl,
       proteinGrams: item.protein,
+      exerciseCompleted: true,
+      exerciseMinutes: 20,
       supplements: ['multivitamínico', 'calcio', 'vitamina-b12'],
       meals: [
         { type: 'desayuno', food: 'Huevo revuelto suave con queso fresco', volumeMl: 120, proteinGrams: 16 },
@@ -326,6 +338,8 @@ async function runSeed() {
     weightKg: 99.4,
     waterMl: 1200,
     proteinGrams: 42,
+    exerciseCompleted: false,
+    exerciseMinutes: 0,
     supplements: ['multivitamínico', 'proteína'],
     meals: [
       { type: 'desayuno', food: 'Yogurt griego natural con módulo proteico', volumeMl: 130, proteinGrams: 18 },
@@ -334,27 +348,39 @@ async function runSeed() {
     ],
   })
 
-  // Bitácoras Lucía (Mes 6+)
-  for (const [idx, item] of [
-    { daysAgo: 3, waterMl: 1900, protein: 66, weightKg: 86.8 },
-    { daysAgo: 2, waterMl: 2000, protein: 70, weightKg: 86.6 },
-    { daysAgo: 1, waterMl: 1850, protein: 64, weightKg: 86.4 },
-    { daysAgo: 0, waterMl: 1550, protein: 52, weightKg: 86.2 },
-  ].entries()) {
+  // Bitácoras Lucía (Mes 6+ · racha de 14 días = 2 semanas seguidas para demo de insignia)
+  for (let daysAgo = 14; daysAgo >= 1; daysAgo -= 1) {
     await ensureDailyLog(payload, {
       patient: lucia.id,
-      daysAgo: item.daysAgo,
-      weightKg: item.weightKg,
-      waterMl: item.waterMl,
-      proteinGrams: item.protein,
-      supplements: idx === 0 ? ['multivitamínico', 'calcio', 'hierro', 'vitamina-b12'] : ['multivitamínico', 'calcio'],
+      daysAgo,
+      weightKg: Number((86.2 + daysAgo * 0.15).toFixed(1)),
+      waterMl: 2000,
+      proteinGrams: 70,
+      exerciseCompleted: true,
+      exerciseMinutes: 25,
+      supplements: daysAgo % 2 === 0 ? ['multivitamínico', 'calcio', 'hierro', 'vitamina-b12'] : ['multivitamínico', 'calcio'],
       meals: [
-        { type: 'desayuno', food: 'Omelette de espinaca y queso fresco', volumeMl: 140, proteinGrams: 20 },
-        { type: 'almuerzo', food: 'Sudado ligero de pescado blanco con quinua', volumeMl: 150, proteinGrams: 24 },
-        { type: 'media-tarde', food: 'Batido de proteína aislado en agua', volumeMl: 150, proteinGrams: item.protein - 44 },
+        { type: 'desayuno', food: 'Omelette de espinaca y queso fresco', volumeMl: 140, proteinGrams: 22 },
+        { type: 'almuerzo', food: 'Sudado ligero de pescado blanco con quinua', volumeMl: 150, proteinGrams: 26 },
+        { type: 'media-tarde', food: 'Batido de proteína aislado en agua', volumeMl: 150, proteinGrams: 22 },
       ],
     })
   }
+  await ensureDailyLog(payload, {
+    patient: lucia.id,
+    daysAgo: 0,
+    weightKg: 86.2,
+    waterMl: 1550,
+    proteinGrams: 52,
+    exerciseCompleted: false,
+    exerciseMinutes: 0,
+    supplements: ['multivitamínico', 'calcio'],
+    meals: [
+      { type: 'desayuno', food: 'Omelette de espinaca y queso fresco', volumeMl: 140, proteinGrams: 20 },
+      { type: 'almuerzo', food: 'Sudado ligero de pescado blanco con quinua', volumeMl: 150, proteinGrams: 24 },
+      { type: 'media-tarde', food: 'Yogurt griego con proteína', volumeMl: 120, proteinGrams: 8 },
+    ],
+  })
 
   // Bitácoras José Luna (con alerta clínica hoy)
   await ensureDailyLog(payload, {

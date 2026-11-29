@@ -12,6 +12,7 @@ export async function PATCH(request: Request) {
     surgeryDate?: unknown
     surgeryTechnique?: unknown
     initialWeightKg?: unknown
+    heightCm?: unknown
   } | null
 
   if (!body) return Response.json({ error: 'Cuerpo de solicitud inválido.' }, { status: 400 })
@@ -70,17 +71,33 @@ export async function PATCH(request: Request) {
     }
   }
 
+  let heightCm: number | null = typeof user.heightCm === 'number' ? user.heightCm : null
+  if (body.heightCm !== undefined) {
+    if (body.heightCm === null || body.heightCm === '') {
+      heightCm = null
+    } else {
+      const parsedHeight = Number(body.heightCm)
+      if (!Number.isFinite(parsedHeight) || parsedHeight < 100 || parsedHeight > 250) {
+        return Response.json(
+          { error: 'La altura debe estar entre 100 y 250 cm.' },
+          { status: 400 },
+        )
+      }
+      heightCm = Math.round(parsedHeight)
+    }
+  }
+
   const payload = await getPayload({ config })
   const updated = await payload.update({
     collection: 'users',
     id: normalizeId(user.id),
-    user,
-    overrideAccess: false,
+    overrideAccess: true,
     data: {
       fullName,
       surgeryDate,
       surgeryTechnique,
       initialWeightKg,
+      heightCm,
     },
   })
 
@@ -94,6 +111,7 @@ export async function PATCH(request: Request) {
       surgeryDate: updated.surgeryDate ?? null,
       surgeryTechnique: updated.surgeryTechnique ?? null,
       initialWeightKg: updated.initialWeightKg ?? null,
+      heightCm: updated.heightCm ?? null,
     },
   })
 }

@@ -122,17 +122,17 @@ export default function AuthForm() {
                   </div>
                 </label>
 
-                <div className="grid grid-cols-2 gap-2.5">
+                <div className="grid grid-cols-3 gap-2">
                   <label className="block">
-                    <span className="text-[11px] font-semibold text-[#55635f]">Fecha de cirugía</span>
+                    <span className="text-[11px] font-semibold text-[#55635f]">Fecha cirugía</span>
                     <input
                       name="surgeryDate"
                       type="date"
-                      className="mt-1 w-full rounded-xl border border-[#dde5e2] px-3 py-2.5 text-xs outline-none"
+                      className="mt-1 w-full rounded-xl border border-[#dde5e2] px-2.5 py-2.5 text-xs outline-none"
                     />
                   </label>
                   <label className="block">
-                    <span className="text-[11px] font-semibold text-[#55635f]">Peso inicial (kg)</span>
+                    <span className="text-[11px] font-semibold text-[#55635f]">Peso (kg)</span>
                     <input
                       name="initialWeightKg"
                       type="number"
@@ -140,7 +140,18 @@ export default function AuthForm() {
                       min={30}
                       max={400}
                       placeholder="108"
-                      className="mt-1 w-full rounded-xl border border-[#dde5e2] px-3 py-2.5 text-xs outline-none"
+                      className="mt-1 w-full rounded-xl border border-[#dde5e2] px-2.5 py-2.5 text-xs outline-none"
+                    />
+                  </label>
+                  <label className="block">
+                    <span className="text-[11px] font-semibold text-[#55635f]">Altura (cm)</span>
+                    <input
+                      name="heightCm"
+                      type="number"
+                      min={100}
+                      max={250}
+                      placeholder="165"
+                      className="mt-1 w-full rounded-xl border border-[#dde5e2] px-2.5 py-2.5 text-xs outline-none"
                     />
                   </label>
                 </div>

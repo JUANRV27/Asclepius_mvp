@@ -84,6 +84,8 @@ export const DailyLogs: CollectionConfig = {
     },
     { name: 'waterMl', label: 'Agua (ml)', type: 'number', min: 0, max: 6000 },
     { name: 'proteinGrams', label: 'Proteína total (g)', type: 'number', min: 0, max: 300 },
+    { name: 'exerciseCompleted', label: 'Caminata 20 min realizada', type: 'checkbox', defaultValue: false },
+    { name: 'exerciseMinutes', label: 'Minutos de ejercicio', type: 'number', min: 0, max: 300 },
     {
       name: 'supplements',
       label: 'Suplementos tomados',

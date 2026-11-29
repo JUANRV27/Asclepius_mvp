@@ -96,6 +96,16 @@ export const Users: CollectionConfig = {
       },
     },
     {
+      name: 'heightCm',
+      label: 'Altura (cm)',
+      type: 'number',
+      min: 100,
+      max: 250,
+      admin: {
+        condition: (_, siblingData) => siblingData.role === 'patient',
+      },
+    },
+    {
       name: 'assignedProfessional',
       label: 'Profesional asignado',
       type: 'relationship',

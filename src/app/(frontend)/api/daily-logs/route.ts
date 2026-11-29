@@ -2,9 +2,14 @@ import config from '@payload-config'
 import { getPayload, type Payload } from 'payload'
 import { getCurrentAppUser } from '@/lib/app-auth'
 import {
+  calculateBmi,
+  computeExerciseStats,
   DEFAULT_TARGETS,
   evaluateClinicalAlerts,
+  getBmiCategory,
   getLimaDateKey,
+  getMascotState,
+  getRecoveryInfo,
   normalizeId,
   type NutritionalTargets,
 } from '@/lib/clinical'
@@ -80,6 +85,8 @@ function serializeLog(doc: Record<string, any> | null) {
     weightKg: typeof doc.weightKg === 'number' ? doc.weightKg : null,
     waterMl: typeof doc.waterMl === 'number' ? doc.waterMl : 0,
     proteinGrams: typeof doc.proteinGrams === 'number' ? doc.proteinGrams : 0,
+    exerciseCompleted: Boolean(doc.exerciseCompleted),
+    exerciseMinutes: typeof doc.exerciseMinutes === 'number' ? doc.exerciseMinutes : 0,
     supplements: Array.isArray(doc.supplements) ? doc.supplements : [],
     meals: Array.isArray(doc.meals)
       ? doc.meals.map((meal: Record<string, any>) => ({
@@ -97,6 +104,73 @@ function serializeLog(doc: Record<string, any> | null) {
       postprandialTachycardia: Boolean(doc.symptoms?.postprandialTachycardia),
       heartRate: typeof doc.symptoms?.heartRate === 'number' ? doc.symptoms.heartRate : null,
       notes: typeof doc.symptoms?.notes === 'string' ? doc.symptoms.notes : '',
+    },
+  }
+}
+
+function buildDailyInsights(
+  user: {
+    surgeryDate?: string | null
+    heightCm?: number | null
+    initialWeightKg?: number | null
+  },
+  serializedLogs: Array<NonNullable<ReturnType<typeof serializeLog>>>,
+  todayKey: string,
+  targets: NutritionalTargets,
+) {
+  const todayLog = serializedLogs.find((item) => item.dateKey === todayKey) ?? null
+  const alerts = evaluateClinicalAlerts(todayLog, targets)
+  const recovery = getRecoveryInfo(typeof user.surgeryDate === 'string' ? user.surgeryDate : null)
+  const exerciseStats = computeExerciseStats(serializedLogs, todayKey, recovery.exerciseUnlocked)
+  const mascot = getMascotState({
+    proteinActual: todayLog?.proteinGrams ?? 0,
+    proteinTarget: targets.dailyProteinGrams,
+    waterActual: todayLog?.waterMl ?? 0,
+    waterTarget: targets.dailyWaterMl,
+    exerciseUnlocked: recovery.exerciseUnlocked,
+    exerciseCompletedToday: exerciseStats.completedToday,
+    hasAlerts: alerts.length > 0,
+    daysSinceSurgery: recovery.daysSinceSurgery,
+  })
+
+  const heightCm = typeof user.heightCm === 'number' ? user.heightCm : null
+  const initialWeightKg = typeof user.initialWeightKg === 'number' ? user.initialWeightKg : null
+  const weightLogsAsc = [...serializedLogs]
+    .filter((l) => typeof l.weightKg === 'number')
+    .sort((a, b) => a.dateKey.localeCompare(b.dateKey))
+
+  const latestWeightKg =
+    weightLogsAsc.length > 0
+      ? (weightLogsAsc[weightLogsAsc.length - 1].weightKg as number)
+      : initialWeightKg
+
+  const currentBmi =
+    heightCm && latestWeightKg ? calculateBmi(latestWeightKg, heightCm) : null
+  const initialBmi =
+    heightCm && initialWeightKg ? calculateBmi(initialWeightKg, heightCm) : null
+
+  const bmiHistory =
+    heightCm
+      ? weightLogsAsc.map((l) => ({
+          dateKey: l.dateKey,
+          weightKg: l.weightKg as number,
+          bmi: calculateBmi(l.weightKg as number, heightCm),
+        }))
+      : []
+
+  return {
+    todayLog,
+    alerts,
+    exerciseStats,
+    mascot,
+    bmi: {
+      heightCm,
+      initialWeightKg,
+      latestWeightKg,
+      initialBmi,
+      currentBmi,
+      category: currentBmi !== null ? getBmiCategory(currentBmi) : null,
+      history: bmiHistory,
     },
   }
 }
@@ -119,20 +193,22 @@ export async function GET() {
       patient: { equals: normalizeId(user.id) },
     },
     sort: '-dateKey',
-    limit: 14,
+    limit: 35,
     depth: 0,
   })
 
   const serializedLogs = recentRes.docs.map((doc) => serializeLog(doc as Record<string, any>)!)
-  const todayLog = serializedLogs.find((item) => item.dateKey === todayKey) ?? null
-  const alerts = evaluateClinicalAlerts(todayLog, targets)
+  const insights = buildDailyInsights(user, serializedLogs, todayKey, targets)
 
   return Response.json({
     todayKey,
-    todayLog,
+    todayLog: insights.todayLog,
     recentLogs: serializedLogs,
     targets,
-    alerts,
+    alerts: insights.alerts,
+    exerciseStats: insights.exerciseStats,
+    mascot: insights.mascot,
+    bmi: insights.bmi,
   })
 }
 
@@ -175,7 +251,9 @@ export async function POST(request: Request) {
 
   let waterMl = typeof existing?.waterMl === 'number' ? existing.waterMl : 0
   let weightKg = typeof existing?.weightKg === 'number' ? existing.weightKg : undefined
-  let meals = [...currentMeals]
+  let exerciseCompleted = Boolean(existing?.exerciseCompleted)
+  let exerciseMinutes = typeof existing?.exerciseMinutes === 'number' ? existing.exerciseMinutes : 0
+  const meals = [...currentMeals]
   let supplements = [...currentSupplements]
   let symptoms = {
     nausea: Boolean(existing?.symptoms?.nausea),
@@ -266,6 +344,30 @@ export async function POST(request: Request) {
       break
     }
 
+    case 'toggle-exercise': {
+      const recovery = getRecoveryInfo(typeof user.surgeryDate === 'string' ? user.surgeryDate : null)
+      if (!recovery.exerciseUnlocked) {
+        return Response.json(
+          { error: 'La caminata diaria se habilita a partir del día 8 postoperatorio.' },
+          { status: 403 },
+        )
+      }
+      const nextCompleted =
+        typeof body.completed === 'boolean' ? body.completed : !exerciseCompleted
+      const requestedMinutes =
+        body.minutes !== undefined && body.minutes !== null && body.minutes !== ''
+          ? Number(body.minutes)
+          : 20
+
+      if (!Number.isFinite(requestedMinutes) || requestedMinutes < 0 || requestedMinutes > 300) {
+        return Response.json({ error: 'Los minutos deben estar entre 0 y 300.' }, { status: 400 })
+      }
+
+      exerciseCompleted = nextCompleted
+      exerciseMinutes = nextCompleted ? Math.max(1, Math.round(requestedMinutes)) : 0
+      break
+    }
+
     case 'save-symptoms': {
       let heartRate: number | undefined
       if (body.heartRate !== undefined && body.heartRate !== null && body.heartRate !== '') {
@@ -324,6 +426,8 @@ export async function POST(request: Request) {
     weightKg,
     waterMl,
     proteinGrams,
+    exerciseCompleted,
+    exerciseMinutes,
     supplements,
     meals: meals.map((m) => ({
       type: m.type,
@@ -350,12 +454,24 @@ export async function POST(request: Request) {
       })
 
   const serialized = serializeLog(saved as Record<string, any>)
-  const alerts = evaluateClinicalAlerts(serialized, targets)
+  const recentRes = await payload.find({
+    collection: 'daily-logs',
+    overrideAccess: true,
+    where: { patient: { equals: patientId } },
+    sort: '-dateKey',
+    limit: 35,
+    depth: 0,
+  })
+  const recentSerialized = recentRes.docs.map((doc) => serializeLog(doc as Record<string, any>)!)
+  const insights = buildDailyInsights(user, recentSerialized, getLimaDateKey(), targets)
 
   return Response.json({
     ok: true,
     todayLog: serialized,
     targets,
-    alerts,
+    alerts: insights.alerts,
+    exerciseStats: insights.exerciseStats,
+    mascot: insights.mascot,
+    bmi: insights.bmi,
   })
 }
